@@ -61,6 +61,12 @@ class CatalogTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'checksum'):
                 builder.build_state({'state': 'NY', 'name': 'New York'}, base)
 
+    def test_display_projection_preserves_xy_order_across_parts(self):
+        parts = [[[-73, 42, 500], [-73.5, 42.5, 501]], [[-72, 41], [-71, 40]]]
+        geometry = builder.display_geometry({'type': 'MultiLineString', 'coordinates': parts})
+        self.assertEqual([list(line.coords) for line in geometry.geoms],
+                         [[builder.PROJECT(x, y) for x, y, *_ in part] for part in parts])
+
     def test_dateline_line_does_not_cross_the_world_for_display(self):
         geometry = builder.display_geometry({'type': 'LineString', 'coordinates': [[179, 50], [-179, 50]]})
         self.assertLess(geometry.length, 300000)

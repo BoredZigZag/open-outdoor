@@ -48,11 +48,7 @@ import {
   View,
 } from 'react-native';
 
-import {
-  nativeSpikes,
-  type NativeTrackingInspection,
-  type NativeTrackingMode,
-} from './nativeSpikes';
+import { nativeSpikes, type NativeTrackingMode } from './nativeSpikes';
 
 import {
   createMobileApplication,
@@ -165,8 +161,6 @@ function AppContent({
 
   const [recorderState, setRecorderState] = useState<HikeCaptureState>('idle');
 
-  const [recovery, setRecovery] = useState<NativeTrackingInspection | null>(null);
-
   const captureOperation = useRef(false);
 
   const [captureBusy, setCaptureBusy] = useState(false);
@@ -277,8 +271,6 @@ function AppContent({
         const inspection = await nativeSpikes.inspectTrackingSession();
 
         if (inspection !== null && !inspection.recording) {
-          setRecovery(inspection);
-
           setRecorderState('recoverable');
 
           setStatus('An interrupted recording is ready to recover.');
@@ -346,7 +338,6 @@ function AppContent({
     const activity = application.repository.activityFor(`activity-${state.sessionId}`);
     if (activity) showStoredCapture(application, activity, 'paused');
     setMode(state.mode);
-    setRecovery(null);
     setRecorderState('paused');
   }
 
@@ -475,8 +466,6 @@ function AppContent({
 
       setRecorderState('idle');
       setFinishReview(false);
-      setRecovery(null);
-
       setStatus(
         'Activity saved locally. Distance ' +
           summary.distanceM.toFixed(0) +
@@ -519,8 +508,6 @@ function AppContent({
       showStoredCapture(application, activity, 'recording');
 
       setMode(activity.mode);
-
-      setRecovery(null);
 
       setRecorderState('recording');
 
@@ -664,8 +651,6 @@ function AppContent({
               .discardRecoverableTrackingSession()
 
               .then(() => {
-                setRecovery(null);
-
                 setRecorderState('idle');
 
                 setCaptureView(null);

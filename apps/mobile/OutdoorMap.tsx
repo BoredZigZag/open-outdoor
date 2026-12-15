@@ -18,7 +18,6 @@ import {
 
 import {
   ActionSheetIOS,
-  Alert,
   Linking,
   Platform,
   Pressable,

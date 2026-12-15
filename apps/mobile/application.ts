@@ -1,4 +1,4 @@
-import { ActivityLibrary, RecorderCoordinator } from '@open-outdoor/recorder';
+import { RecorderCoordinator } from '@open-outdoor/recorder';
 import { OutdoorMapAdapter } from '@open-outdoor/map';
 import { InMemoryPrivateRepository, type PrivateDatabaseSnapshot } from '@open-outdoor/storage';
 import type {
@@ -138,7 +138,6 @@ export class NativeTrackerAdapter implements ProductionTrackerAdapter {
 export interface MobileApplication {
   readonly repository: InMemoryPrivateRepository;
   readonly recorder: RecorderCoordinator;
-  readonly library: ActivityLibrary;
   readonly map: OutdoorMapAdapter;
   readonly placeJournal: PlaceJournalService;
 }
@@ -160,5 +159,5 @@ export async function createMobileApplication(
   const repository = new InMemoryPrivateRepository(snapshot);
   const { persistence, placeJournal } = createPrivatePersistence(repository, nativeSpikes);
   const recorder = new RecorderCoordinator(new NativeTrackerAdapter(), repository, persistence);
-  return { repository, recorder, library: new ActivityLibrary(repository), map, placeJournal };
+  return { repository, recorder, map, placeJournal };
 }

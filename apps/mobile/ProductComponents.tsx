@@ -450,7 +450,6 @@ export const floatingShadow: ViewStyle = {
   shadowOffset: { width: 0, height: 3 },
   elevation: 3,
 };
-export const controlGroup: ViewStyle = { gap: t.space.md, marginBottom: t.space.lg };
 
 /** A single readable row, including a text and shape companion for switches. */
 export function ProductRow({
@@ -668,34 +667,6 @@ export function ProductIconButton({
     >
       <ProductIcon name={icon} color={selected ? p.onAccent : p.accent} />
     </Pressable>
-  );
-}
-
-export function ProductDetail({
-  detail,
-}: {
-  detail: import('@open-outdoor/shared').DetailPresentation;
-}) {
-  const p = usePalette();
-
-  return (
-    <ProductCard title={detail.name}>
-      <OriginBadge origin={detail.origin} />
-
-      {(
-        ['source', 'coverage', 'freshness', 'restrictions', 'uncertainty', 'provenance'] as const
-      ).map((key) => (
-        <Text
-          key={key}
-
-          style={{ color: p.text, fontSize: t.type.body, lineHeight: t.type.lineHeight }}
-        >
-          <Text style={{ fontWeight: '700' }}>{key[0]!.toUpperCase() + key.slice(1)}: </Text>
-
-          {detail[key]}
-        </Text>
-      ))}
-    </ProductCard>
   );
 }
 

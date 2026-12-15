@@ -62,6 +62,36 @@ async function expectPinnedArchive(path: string, archive: { bytes: number; sha25
   expect(digest.digest('hex')).toBe(archive.sha256);
 }
 describe('real offline New York map', () => {
+  it('streams bounds across nested geometry and rejects empty or invalid parts', () => {
+    const feature = {
+      ...collection.features[0]!,
+      geometry: {
+        type: 'MultiLineString' as const,
+        coordinates: [
+          [
+            [-70, 40, 3],
+            [-72, 43],
+          ],
+          [
+            [-76, 42],
+            [-73, 41],
+          ],
+        ],
+      },
+    };
+    expect(featureBounds(feature)).toEqual([-76, 40, -70, 43]);
+    expect(geometryPositions(feature.geometry.coordinates)).toEqual([
+      [-70, 40],
+      [-72, 43],
+      [-76, 42],
+      [-73, 41],
+    ]);
+    feature.geometry.coordinates.push([[181, 42]]);
+    expect(() => featureBounds(feature)).toThrow('Invalid EPSG:4326 coordinate');
+    feature.geometry.coordinates = [[]];
+    expect(() => featureBounds(feature)).toThrow('Empty geometry');
+  });
+
   it('hands exact points and feature centers to installed map apps', () => {
     const pointFeature = index.features.find(
       (feature) =>

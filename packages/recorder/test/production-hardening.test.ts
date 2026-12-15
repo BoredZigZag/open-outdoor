@@ -107,6 +107,28 @@ describe('WP-503 recorder I/O hardening', () => {
     await recorder.resume();
     expect(recorder.stateMachine.state.kind).toBe('recording');
   });
+  it('uses the same pause state for committed, stored and finalized samples', async () => {
+    const { recorder, tracker, repository } = fixture();
+    await recorder.start('balanced');
+    await recorder.pause();
+    tracker.inject({
+      ...batch,
+      observations: [
+        batch.observations[0]!,
+        {
+          ...batch.observations[0]!,
+          sequence: 2,
+          recordedAt: '2026-09-10T10:00:02.000Z',
+          coordinate: [0.001, 0],
+          paused: false,
+        },
+      ],
+    });
+    await recorder.synchronize();
+    expect(recorder.stateMachine.committedObservations.map((p) => p.paused)).toEqual([true, false]);
+    expect(repository.listActivities()[0]?.samples.map((p) => p.paused)).toEqual([true, false]);
+    expect((await recorder.finish()).distanceM).toBe(0);
+  });
   it('stops sensors before a failed drain and retries without a second native stop', async () => {
     const { recorder, tracker, commit, repository } = fixture();
     await recorder.start('balanced');

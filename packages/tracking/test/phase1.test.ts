@@ -3,6 +3,7 @@ import {
   RecorderStateMachine,
   calculateDistanceRevision,
   calculateElevationRevision,
+  calculateTrackRevisions,
   type TrackObservation,
 } from '../src/index.js';
 
@@ -55,6 +56,18 @@ describe('WP-103 production tracking state machine', () => {
     expect(recorder.finish('2026-08-23T12:00:02.000Z')).toMatchObject({ finalSequence: 1 });
   });
 
+  it('isolates adapter metadata and returns replayed samples in sequence order', () => {
+    const recorder = new RecorderStateMachine();
+    recorder.start('session-1', 'balanced', point(1).recordedAt);
+    const extra = { ...point(2), sensor: { readings: [3] } };
+    recorder.commit([extra, point(1)], extra.recordedAt);
+    extra.sensor.readings.push(4);
+    const snapshot = recorder.committedObservations;
+    expect(snapshot.map((p) => p.sequence)).toEqual([1, 2]);
+    (snapshot[1] as typeof extra).sensor.readings.push(5);
+    expect(recorder.committedObservations[1]).toMatchObject({ sensor: { readings: [3] } });
+  });
+
   it.each([0, -1, NaN, Infinity, 1.5])(
     'rejects invalid sequence %s without accepting earlier points',
     (sequence) => {
@@ -83,6 +96,53 @@ describe('WP-103 production tracking state machine', () => {
 });
 
 describe('WP-104 distance and elevation revisions', () => {
+  it('shares the same ordering, rejection counts and timing for live and final calculations', () => {
+    const observations = [
+      point(5),
+      point(1, { horizontalAccuracyM: -1 }),
+      point(1),
+      point(2, { horizontalAccuracyM: 75 }),
+      point(2, { horizontalAccuracyM: 75 }),
+      point(3, { recordedAt: point(2).recordedAt }),
+      point(3),
+      point(4),
+      point(NaN),
+    ];
+    const before = structuredClone(observations);
+    const track = calculateTrackRevisions(observations);
+    expect(track.ordered.map((p) => p.sequence)).toEqual([1, 2, 4, 5]);
+    expect(track.recordedSeconds).toBe(2);
+    expect(track.rejectedCount).toBe(4);
+    expect(track.distance).toEqual(calculateDistanceRevision(observations));
+    expect(track.distance.rejectedObservationCount).toBe(5);
+    expect(track.elevation).toEqual(calculateElevationRevision(observations));
+    expect(observations).toEqual(before);
+  });
+
+  it('keeps paused and nonfinite altitude readings out of calibration and uncertainty', () => {
+    const result = calculateElevationRevision([
+      point(1, { pressureKPa: 0, verticalAccuracyM: 5 }),
+      point(2, { relativeAltitudeM: NaN, altitudeM: Infinity }),
+      point(3, { paused: true, verticalAccuracyM: 20 }),
+      point(4, { pressureKPa: Infinity, relativeAltitudeM: NaN, altitudeM: NaN }),
+    ]);
+    expect(result.calibrationAnchors.map((p) => p.sequence)).toEqual([1]);
+    expect(result.uncertaintyM).toBe(5);
+    expect(result.elevationProfile).toEqual([
+      { sequence: 1, elevationM: 105 },
+      { sequence: 2, elevationM: 105 },
+    ]);
+  });
+
+  it('preserves the GPS median at the edges and inside a noisy group', () => {
+    const result = calculateElevationRevision(
+      [7, 9, 2, 8, 8, 3].map((altitudeM, i) =>
+        point(i + 1, { altitudeM, relativeAltitudeM: undefined, pressureKPa: undefined }),
+      ),
+    );
+    expect(result.elevationProfile.map((p) => p.elevationM)).toEqual([9, 7, 8, 8, 8, 8]);
+  });
+
   it('does not bridge sequence gaps or pauses when calculating distance', () => {
     const result = calculateDistanceRevision([
       point(1),

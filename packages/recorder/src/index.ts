@@ -6,12 +6,12 @@ import {
 } from '@open-outdoor/storage';
 import {
   RecorderStateMachine,
-  calculateDistanceRevision,
-  calculateElevationRevision,
+  calculateTrackRevisions,
   replayTrackingBatches,
   type ProductionTrackerAdapter,
   type TrackingMode,
 } from '@open-outdoor/tracking';
+import { storedHikeObservations } from './hike-display';
 
 export interface AccessibleControl {
   readonly id: 'start' | 'pause' | 'resume' | 'finish' | 'recover' | 'discard';
@@ -318,22 +318,7 @@ export class RecorderCoordinator {
     }
     if (existing !== undefined) {
       if (!continuingInProcess) {
-        this.stateMachine.commit(
-          existing.samples.map((sample) => ({
-            segment: sample.segment,
-            sequence: sample.sequence,
-            coordinate: sample.coordinate,
-            recordedAt: sample.recordedAt,
-            horizontalAccuracyM: sample.horizontalAccuracyM,
-            ...(sample.verticalAccuracyM === null
-              ? {}
-              : { verticalAccuracyM: sample.verticalAccuracyM }),
-            ...(sample.altitudeM === null ? {} : { altitudeM: sample.altitudeM }),
-            ...(sample.pressureKPa === null ? {} : { pressureKPa: sample.pressureKPa }),
-            paused: sample.paused,
-          })),
-          recordedAt,
-        );
+        this.stateMachine.commit(storedHikeObservations(existing), recordedAt);
       }
       this.repository.updateActivityLifecycle(id, 'recovered');
     } else {
@@ -388,10 +373,18 @@ export class RecorderCoordinator {
     }
     if (observations.length) {
       const id = activityId(state.sessionId);
+      // When an adapter omits the pause flag, use the same fallback for live
+      // totals and persisted samples, including the drain after a native stop.
+      const samples =
+        state.kind === 'paused' && !this.stoppedFromRecording
+          ? observations.map((point) =>
+              point.paused === undefined ? { ...point, paused: true } : point,
+            )
+          : observations;
       // Only advance the replay cursor after storage accepts the entire batch.
       this.repository.appendSampleBatch(
         id,
-        observations.map((observation) => ({
+        samples.map((observation) => ({
           activityId: id,
           segment: observation.segment ?? 1,
           sequence: observation.sequence,
@@ -401,10 +394,10 @@ export class RecorderCoordinator {
           verticalAccuracyM: observation.verticalAccuracyM ?? null,
           altitudeM: observation.altitudeM ?? null,
           pressureKPa: observation.pressureKPa ?? null,
-          paused: observation.paused ?? (state.kind === 'paused' && !this.stoppedFromRecording),
+          paused: observation.paused ?? false,
         })),
       );
-      this.stateMachine.commit(observations, recordedAt);
+      this.stateMachine.commit(samples, recordedAt);
       this.synchronizationDirty = true;
     }
     await this.persist(state.sessionId, highest);
@@ -440,8 +433,7 @@ export class RecorderCoordinator {
     }
     this.stateMachine.finish(finishedAt);
     const observations = this.stateMachine.committedObservations;
-    const distance = calculateDistanceRevision(observations);
-    const elevation = calculateElevationRevision(observations);
+    const { distance, elevation } = calculateTrackRevisions(observations);
     const activity = this.repository.updateActivityLifecycle(
       activityId(sessionId),
       'finished',
