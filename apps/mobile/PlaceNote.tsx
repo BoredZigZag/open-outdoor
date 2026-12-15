@@ -1,5 +1,6 @@
 import { TextInput, View } from 'react-native';
 import { ProductText as Text } from './accessibility';
+import { FieldArt } from './FieldArt';
 import { ProductButton, usePalette } from './ProductComponents';
 import type { PlaceJournalService } from './privatePersistence';
 import { usePlaceJournal, type JournalPlace } from './usePlaceJournal';
@@ -15,10 +16,12 @@ export function PlaceNote({
   const p = usePalette();
   const journal = usePlaceJournal(service, place);
   return (
-    <View style={{ gap: 8 }}>
-      <Text accessibilityRole="header" style={{ fontWeight: '700' }}>
+    <View style={{ gap: 14 }}>
+      <FieldArt scene="forest" height={128} />
+      <Text accessibilityRole="header" style={{ fontFamily: 'Georgia', fontSize: 25 }}>
         {place.name}
       </Text>
+      <Text style={{ color: p.muted, fontWeight: '600' }}>Private on this device</Text>
       <TextInput
         accessibilityLabel={`Private note for ${place.name}`}
         accessibilityHint="Stored only in this app's protected user data"
@@ -33,27 +36,44 @@ export function PlaceNote({
           color: p.text,
           borderColor: p.border,
           borderWidth: 1,
-          borderRadius: 10,
+          backgroundColor: p.surface,
+          fontSize: 17,
+          borderRadius: 17,
           minHeight: 96,
           padding: 12,
           textAlignVertical: 'top',
         }}
       />
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+        <ProductButton
+          variant="inline"
+          icon="pin"
+          label="Check in"
+          hint="Save the current time and this note privately for the selected place"
+          disabled={service === null || journal.busy}
+          onPress={() => journal.save(true)}
+        />
+        <ProductButton
+          variant="inline"
+          primary
+          icon="note"
+          label="Save note"
+          hint="Update your private place note without creating a check-in"
+          disabled={
+            service === null ||
+            journal.busy ||
+            journal.draft.trim() === (journal.entry?.note.trim() ?? '')
+          }
+          onPress={() => journal.save(false)}
+        />
+      </View>
       <ProductButton
-        label="Check in"
-        hint="Save the current time and this note privately for the selected place"
-        disabled={service === null || journal.busy}
-        onPress={() => journal.save(true)}
-      />
-      <ProductButton
-        label="Save note"
-        hint="Update your private place note without creating a check-in"
-        disabled={
-          service === null ||
-          journal.busy ||
-          journal.draft.trim() === (journal.entry?.note.trim() ?? '')
-        }
-        onPress={() => journal.save(false)}
+        icon="saved"
+        selected={!!journal.entry?.bookmarked}
+        label={journal.entry?.bookmarked ? 'Remove bookmark' : 'Bookmark place'}
+        hint="Keep notes and check-ins when changing this bookmark"
+        disabled={!service || journal.busy}
+        onPress={journal.toggleBookmark}
       />
       <Text accessibilityLiveRegion="polite">
         {service === null

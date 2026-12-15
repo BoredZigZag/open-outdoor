@@ -89,7 +89,7 @@ export function statePackageMapStyle(
         id: `${id}-area`,
         type: 'fill',
         filter: ['==', ['get', 'kind'], 'land'],
-        paint: { 'fill-color': '#2e7d54', 'fill-opacity': 0.1 },
+        paint: { 'fill-color': '#13543e', 'fill-opacity': 0.14, 'fill-outline-color': '#13543e' },
       },
       {
         id: `${id}-road`,
@@ -129,7 +129,7 @@ export function statePackageMapStyle(
           'text-offset': [0, 1.25],
           'text-anchor': 'top',
         },
-        paint: { 'text-color': '#182e36', 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 },
+        paint: { 'text-color': '#143b2d', 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 },
       },
       {
         id: `${id}-selection`,
@@ -139,7 +139,11 @@ export function statePackageMapStyle(
           ['!=', ['get', 'kind'], 'poi'],
           ['==', ['get', 'id'], selectedId ?? '__none__'],
         ],
-        paint: { 'line-color': '#a43913', 'line-width': 4 },
+        paint: {
+          'line-color': ['match', ['get', 'kind'], 'land', '#13543e', '#9c325b'],
+          'line-width': 4,
+          'line-dasharray': [3, 1.5],
+        },
       },
       {
         id: `${id}-selection-point`,
@@ -152,8 +156,8 @@ export function statePackageMapStyle(
           ['==', ['get', 'id'], selectedId ?? '__none__'],
         ],
         paint: {
-          'circle-color': '#a43913',
-          'circle-radius': 10,
+          'circle-color': color,
+          'circle-radius': 12,
           'circle-stroke-color': '#ffffff',
           'circle-stroke-width': 3,
         },

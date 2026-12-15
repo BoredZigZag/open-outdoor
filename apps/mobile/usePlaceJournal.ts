@@ -29,18 +29,29 @@ export function usePlaceJournal(service: PlaceJournalService | null, place: Jour
     };
   }, [service, place?.id]);
 
-  async function save(checkIn: boolean): Promise<void> {
+  async function save(checkIn: boolean, toggleBookmark = false): Promise<void> {
     if (!service || !place || inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     const request = generation.current;
     const occurredAt = new Date().toISOString();
-    setStatus(checkIn ? 'Saving private check-in…' : 'Saving private note…');
+    setStatus(
+      toggleBookmark
+        ? 'Updating bookmark…'
+        : checkIn
+          ? 'Saving private check-in…'
+          : 'Saving private note…',
+    );
     try {
       const saved = await service.save(place.id, (prior) => ({
         featureId: place.id,
         featureName: place.name,
-        note: draft,
+        note: toggleBookmark ? (prior?.note ?? '') : draft,
+        ...(toggleBookmark
+          ? { bookmarked: !prior?.bookmarked }
+          : prior?.bookmarked === undefined
+            ? {}
+            : { bookmarked: prior.bookmarked }),
         checkIns: checkIn
           ? [
               ...(prior?.checkIns ?? []),
@@ -54,9 +65,15 @@ export function usePlaceJournal(service: PlaceJournalService | null, place: Jour
       }));
       if (request === generation.current) {
         setEntry(saved);
-        setDraft(saved.note);
+        if (!toggleBookmark) setDraft(saved.note);
         setStatus(
-          checkIn ? 'Checked in. Your note is saved privately.' : 'Your private note is saved.',
+          toggleBookmark
+            ? saved.bookmarked
+              ? 'Place bookmarked.'
+              : 'Bookmark removed. Notes and check-ins are kept.'
+            : checkIn
+              ? 'Checked in. Your note is saved privately.'
+              : 'Your private note is saved.',
         );
       }
     } catch (error) {
@@ -69,5 +86,5 @@ export function usePlaceJournal(service: PlaceJournalService | null, place: Jour
       if (mounted.current) setBusy(false);
     }
   }
-  return { entry, draft, setDraft, status, busy, save };
+  return { entry, draft, setDraft, status, busy, save, toggleBookmark: () => save(false, true) };
 }

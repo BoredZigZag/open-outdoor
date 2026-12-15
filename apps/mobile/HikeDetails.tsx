@@ -59,7 +59,7 @@ export function HikeDetails({
   ];
   return (
     <View style={{ gap: 12 }}>
-      <Text accessibilityRole="header" style={{ fontWeight: '700', fontSize: 20 }}>
+      <Text accessibilityRole="header" style={{ fontFamily: 'Georgia', fontSize: 26 }}>
         {recorded ? 'Captured hike' : 'Hike overview'}
       </Text>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
@@ -70,12 +70,14 @@ export function HikeDetails({
               minWidth: '44%',
               flex: 1,
               padding: 12,
-              borderRadius: 12,
-              backgroundColor: palette.background,
+              borderRadius: 17,
+              backgroundColor: palette.selected,
             }}
           >
-            <Text style={{ color: palette.muted, fontSize: 13 }}>{label}</Text>
-            <Text style={{ fontSize: 20, fontWeight: '700' }}>{value}</Text>
+            <Text style={{ color: palette.muted, fontSize: 14 }}>{label}</Text>
+            <Text style={{ fontSize: 22, fontWeight: '600', fontVariant: ['tabular-nums'] }}>
+              {value}
+            </Text>
           </View>
         ))}
       </View>
@@ -84,7 +86,7 @@ export function HikeDetails({
       </Text>
       {chartAvailable ? (
         <>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' }}>
             <Text>Low {elevation(minimum)}</Text>
             <Text>High {elevation(maximum)}</Text>
           </View>
@@ -124,7 +126,7 @@ export function HikeDetails({
               height,
               backgroundColor: palette.surface,
               borderBottomWidth: 1,
-              borderColor: palette.border,
+              borderColor: palette.rule,
             }}
           >
             <View
@@ -199,7 +201,7 @@ export function HikeDetails({
               ) : null}
             </View>
           </View>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' }}>
             <Text>0 {metric ? 'km' : 'mi'}</Text>
             <Text>{distance(route.distanceM)}</Text>
           </View>

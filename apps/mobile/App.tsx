@@ -66,6 +66,8 @@ import { MapSettings, MapNotices } from './MapSettings';
 import { ProductSheet } from './ProductSheet';
 import { LocationAccessControls } from './LocationAccessControls';
 import { useLocationAccess } from './useLocationAccess';
+import { JournalHero } from './JournalHero';
+import { FieldArt, journalCover } from './FieldArt';
 import { PlaceNote } from './PlaceNote';
 import {
   RecordingScreen,
@@ -748,6 +750,7 @@ function AppContent({
     active && (settingsOpen || section !== 'track') ? (
       <ProductRow
         title={recorderState === 'paused' ? 'Paused hike' : 'Recording'}
+        floating
         subtitle="Return to Track"
         icon="track"
         onPress={() => {
@@ -817,15 +820,9 @@ function AppContent({
                 onShowCoverage={showCoverage}
                 onBack={() => setSettingsPage('index')}
               />
-            ) : (
+            ) : !settingsOpen && section === 'track' ? null : (
               <ProductHeader
-                title={
-                  settingsOpen
-                    ? settingsTitles[settingsPage]
-                    : section === 'track'
-                      ? 'Track'
-                      : 'Saved'
-                }
+                title={settingsOpen ? settingsTitles[settingsPage] : 'Saved'}
                 {...(settingsOpen
                   ? {
                       onBack: () =>
@@ -837,59 +834,87 @@ function AppContent({
               />
             )}
             {!settingsOpen && section === 'track' ? (
-              <RecordingScreen capture={capture} mode={mode} onMode={setMode} />
+              <RecordingScreen
+                onSettings={openSettings}
+                onMap={() => setSection('explore')}
+                capture={capture}
+                mode={mode}
+                onMode={setMode}
+              />
             ) : null}
             {!settingsOpen && section === 'saved' ? (
               <View style={{ gap: 16 }}>
-                <View style={{ flexDirection: 'row', gap: 12 }}>
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    flexWrap: 'wrap',
+                    gap: 4,
+                    padding: 4,
+                    borderRadius: 28,
+                    backgroundColor: palette.selected,
+                  }}
+                >
                   <AccessibleButton
+                    variant="segment"
                     label="Hikes"
                     hint="Show saved recordings"
                     selected={libraryPage === 'hikes'}
                     onPress={() => setLibraryPage('hikes')}
                   />
                   <AccessibleButton
+                    variant="segment"
                     label="Places"
-                    hint="Show private notes and check-ins"
+                    hint="Show bookmarks, private notes and check-ins"
                     selected={libraryPage === 'places'}
                     onPress={() => setLibraryPage('places')}
                   />
                 </View>
                 {libraryPage === 'hikes' && savedPreview ? (
                   <View style={{ gap: 12 }}>
-                    <RecordedPathPreview display={savedPreview} />
-                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
-                      <ProductMetric
-                        label="Distance"
-                        value={
-                          savedPreview.route
-                            ? `${(savedPreview.route.distanceM / 1000).toFixed(1)} km`
-                            : null
-                        }
-                      />
-                      <ProductMetric
-                        label="Time"
-                        value={recordingTime(savedPreview.recordedSeconds)}
-                      />
-                    </View>
+                    <JournalHero
+                      name={library[0]!.name}
+                      date={new Date(library[0]!.startedAt).toLocaleDateString()}
+                      distance={
+                        savedPreview.route
+                          ? `${(savedPreview.route.distanceM / 1000).toFixed(1)} km`
+                          : '—'
+                      }
+                      time={recordingTime(savedPreview.recordedSeconds)}
+                      disabled={active || recorderState === 'recoverable' || captureBusy}
+                      onPress={() => showSavedCapture(library[0]!.id)}
+                    />
+                    <ProductDisclosure title="Recorded path" icon="track">
+                      <RecordedPathPreview display={savedPreview} />
+                    </ProductDisclosure>
+                    {library.length > 1 ? (
+                      <Text
+                        accessibilityRole="header"
+                        style={{ fontFamily: 'Georgia', fontSize: 23 }}
+                      >
+                        Earlier hikes
+                      </Text>
+                    ) : null}
                   </View>
                 ) : null}
                 {libraryPage === 'hikes'
-                  ? library.map((activity) => (
-                      <ProductRow
-                        key={activity.id}
-                        title={activity.name}
-                        subtitle={new Date(activity.startedAt).toLocaleDateString()}
-                        icon="explore"
-                        disabled={active || recorderState === 'recoverable' || captureBusy}
-                        onPress={() => showSavedCapture(activity.id)}
-                      />
-                    ))
+                  ? library
+                      .slice(savedPreview ? 1 : 0)
+                      .map((activity, index) => (
+                        <ProductRow
+                          key={activity.id}
+                          scene={journalCover(index + 1)}
+                          title={activity.name}
+                          subtitle={new Date(activity.startedAt).toLocaleDateString()}
+                          icon="explore"
+                          disabled={active || recorderState === 'recoverable' || captureBusy}
+                          onPress={() => showSavedCapture(activity.id)}
+                        />
+                      ))
                   : savedPlaces.map((place) => (
                       <ProductRow
                         key={place.featureId}
                         title={place.featureName}
-                        subtitle={`${place.note ? '1 note · ' : ''}${place.checkIns.length} check-ins`}
+                        subtitle={`${place.bookmarked ? 'Bookmarked · ' : ''}${place.note ? '1 note · ' : ''}${place.checkIns.length} check-ins`}
                         icon="saved"
                         onPress={() => {
                           setSavedPlace({ id: place.featureId, name: place.featureName });
@@ -897,7 +922,12 @@ function AppContent({
                       />
                     ))}
                 {(libraryPage === 'hikes' ? library.length === 0 : savedPlaces.length === 0) ? (
-                  <View style={{ paddingVertical: 40, gap: 20 }}>
+                  <View style={{ paddingVertical: 24, gap: 20, alignItems: 'center' }}>
+                    <FieldArt
+                      scene="forest"
+                      height={164}
+                      style={{ width: 164, borderRadius: 82 }}
+                    />
                     <Text style={styles.heading}>
                       {libraryPage === 'hikes' ? 'No hikes yet' : 'No places yet'}
                     </Text>
@@ -913,8 +943,10 @@ function AppContent({
               </View>
             ) : null}
             {settingsOpen && settingsPage === 'index' ? (
-              <View style={{ gap: 16 }}>
+              <View style={{ gap: 4 }}>
+                <FieldArt scene="forest" />
                 <ProductRow
+                  icon="map"
                   title="Maps"
                   subtitle="Public packages and private data"
                   onPress={() => setSettingsPage('maps')}
@@ -922,7 +954,7 @@ function AppContent({
                 <ProductRow
                   title="Appearance"
                   subtitle="Device · Light · Dark · High contrast"
-                  icon="settings"
+                  icon="sun"
                   onPress={() => setSettingsPage('appearance')}
                 />
                 <ProductRow
@@ -932,6 +964,7 @@ function AppContent({
                   onPress={() => setSettingsPage('recording')}
                 />
                 <ProductRow
+                  icon="info"
                   title="About and sources"
                   subtitle="Attribution and licenses"
                   onPress={() => setSettingsPage('about')}
@@ -949,6 +982,7 @@ function AppContent({
             ) : null}
             {settingsOpen && settingsPage === 'appearance' ? (
               <View style={{ gap: 12 }}>
+                <FieldArt scene={appearance === 'light' ? 'dawn' : 'night'} />
                 {([null, 'light', 'dark', 'high-contrast'] as const).map((value) => (
                   <ProductRow
                     key={value ?? 'device'}
@@ -971,6 +1005,7 @@ function AppContent({
             ) : null}
             {settingsOpen && settingsPage === 'recording' ? (
               <View style={{ gap: 12 }}>
+                <FieldArt scene="alpine" />
                 {(Object.keys(recordingModes) as NativeTrackingMode[]).map((value) => (
                   <AccessibleButton
                     key={value}
@@ -999,6 +1034,7 @@ function AppContent({
             settingsPage === 'advanced' &&
             nativeSpikes.phase0DiagnosticsEnabled ? (
               <>
+                <FieldArt scene="alpine" height={118} />
                 <Text accessibilityRole="header" style={styles.sectionHeading}>
                   Diagnostics
                 </Text>

@@ -7,6 +7,7 @@ import type { ImportedMapDatasetsService } from '../../../apps/mobile/useImporte
 
 vi.mock('../../../apps/mobile/node_modules/react-native', () => ({
   View: 'view',
+  Image: 'image',
   Switch: 'switch',
   Alert: { alert: vi.fn() },
 }));

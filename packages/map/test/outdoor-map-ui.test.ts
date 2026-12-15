@@ -90,6 +90,7 @@ vi.mock(
 );
 vi.mock('../../../apps/mobile/node_modules/react-native', () => ({
   View: 'view',
+  Image: 'image',
   ScrollView: 'scroll',
   TextInput: 'input',
   Pressable: 'pressable',
@@ -107,6 +108,7 @@ vi.mock('../../../apps/mobile/ProductComponents', () => ({
   ProductDisclosure: 'disclosure',
   ProductRow: 'row',
   ProductIconButton: 'icon-button',
+  ProductIcon: 'icon',
   OriginBadge: 'badge',
   usePalette: () => ({ ...palettes.light, route: mocks.routeColor }),
 }));
@@ -521,4 +523,61 @@ it('keeps floating controls and attribution below the status area and a growing 
       .findAllByType('view')
       .some((node) => node.props.style?.top === 245 && node.props.style?.right === 16),
   ).toBe(true);
+});
+
+it('keeps restricted campsite directions disabled and bookmarks the same indexed feature as My note', async () => {
+  const camp: OutdoorFeatureSummary = {
+    ...point,
+    id: 'indexed-camp',
+    properties: {
+      ...point.properties,
+      category: 'CAMPGROUND',
+      navigationAllowed: false,
+      publicUse: 'Closed for restoration',
+      amenities: ['Picnic tables', 'Parking'],
+      name: 'Spruce Camp',
+    },
+  };
+  const save = vi.fn(
+    async (
+      id: string,
+      change: (prior: null) => import('@open-outdoor/storage').PlaceJournalEntry,
+    ) => change(null),
+  );
+  props = { ...props, placeJournal: { get: () => null, save } };
+  mocks.query.mockResolvedValueOnce([{ properties: { id: camp.id, kind: 'poi' } }]);
+  vi.mocked(props.statePackages.select).mockResolvedValueOnce(camp);
+  await mount();
+  await act(async () =>
+    root.root.findByType('native-map').props.onPress({ nativeEvent: { point: [1, 1] } }),
+  );
+  const directions = () =>
+    root.root.findAllByType('button').filter((b) => b.props.label === 'Directions');
+  expect(directions()).toHaveLength(1);
+  expect(directions()[0]!.props.disabled).toBe(true);
+  await act(async () =>
+    root.root
+      .findAllByType('button')
+      .find((b) => b.props.label === 'Details')!
+      .props.onPress(),
+  );
+  expect(directions()).toHaveLength(2);
+  expect(directions().every((b) => b.props.disabled)).toBe(true);
+  const content = JSON.stringify(root.toJSON());
+  expect(content).toContain('Closed for restoration');
+  expect(content).toContain('Picnic tables');
+  expect(content).not.toContain('Verified allowed');
+  await act(async () =>
+    root.root
+      .findByType('sheet')
+      .findAllByType('icon-button')
+      .find((b) => b.props.label === 'Bookmark place')!
+      .props.onPress(),
+  );
+  expect(save).toHaveBeenCalledWith(camp.id, expect.any(Function));
+  expect(await save.mock.results[0]?.value).toMatchObject({
+    featureId: camp.id,
+    bookmarked: true,
+    note: '',
+  });
 });

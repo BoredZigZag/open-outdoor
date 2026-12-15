@@ -12,3 +12,11 @@ declare module '*.ttf' {
   const assetModule: number;
   export default assetModule;
 }
+declare module '*.jpg' {
+  const assetModule: number;
+  export default assetModule;
+}
+declare module '*.png' {
+  const assetModule: number;
+  export default assetModule;
+}

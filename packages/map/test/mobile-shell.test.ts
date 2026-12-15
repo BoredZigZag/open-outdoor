@@ -10,6 +10,8 @@ const native = vi.hoisted(() => ({
 
 vi.mock('../../../apps/mobile/node_modules/react-native', () => ({
   View: 'view',
+  Image: 'image',
+  Pressable: 'pressable',
   ScrollView: 'scroll',
   Platform: { OS: 'ios' },
   AppState: { currentState: 'inactive', addEventListener: () => ({ remove: () => {} }) },
@@ -269,5 +271,9 @@ it('reviews before saving, keeps recording on return, and retains a failed save 
   expect(root.root.findAllByType('sheet')).toHaveLength(0);
   expect(root.root.findByType('recording').props.capture.state).toBe('idle');
   await act(async () => root.root.findByType('navigation').props.onChange('saved'));
-  expect(button('Synthetic hike')).toBeDefined();
+  const cover = root.root.findByType('pressable');
+  expect(cover.props.accessibilityLabel).toContain('Synthetic hike');
+  expect(cover.props.disabled).toBe(false);
+  expect(cover.findAllByType('image')).toHaveLength(1);
+  expect(cover.props.onPress).toEqual(expect.any(Function));
 });

@@ -87,9 +87,9 @@ Minnesota Department of Natural Resources (MNDNR): selected State Park Trails an
 
 Virginia Department of Conservation and Recreation (DCR): State Park Trails and State Park Boundaries. Redistribution for profit is prohibited; these processed data are distributed for this noncommercial application with DCR credit and separate source terms. They are outside the project code license. See [the conditional public-data review](docs/archive/reports/CONDITIONAL_PUBLIC_DATA_2026-09-28.md) and the Virginia package DATA_NOTICES.md.
 
-## Home-screen app icon (2026-09-30)
+## Field Atlas II artwork
 
-The mountain and winding trail artwork in `apps/mobile/assets/app-icon.png` was created with the built-in image generation tool at the project owner's request. No third-party reference, stock image or existing brand mark was supplied. This original AI-assisted project asset is distributed under the repository's Apache-2.0 terms. Its exact generation prompt, source format and Expo integration are recorded in [the asset provenance](apps/mobile/assets/README.md). Native icon generation resizes the opaque square master; iOS applies the corner mask. No additional runtime dependency is introduced.
+The [ridge and sun mark, iOS icon and seven landscape prints](apps/mobile/assets/README.md) and the synthetic browser terrain are original AI-assisted project artwork distributed under Apache-2.0. The illustrations use project-authored vector paths and procedural textures. They include no third-party stock imagery or geographic records. System typefaces are supplied by the platform. Offline map fonts retain their separate notices.
 
 ## Dependency refresh (reviewed 2026-10-24)
 

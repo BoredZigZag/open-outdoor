@@ -91,3 +91,38 @@ it('prevents overlapping note/check-in writes and keeps a failed draft for retry
   await act(async () => journal.save(true));
   expect(journal.entry?.checkIns).toHaveLength(1);
 });
+
+it('keeps protected notes, check-ins and unsaved edits independent of bookmarks', async () => {
+  const { repository, Harness } = setup();
+  await act(async () => {
+    root = create(createElement(Harness, { place: second }));
+  });
+  await act(async () => journal.toggleBookmark());
+  expect(journal.entry).toMatchObject({ bookmarked: true, note: 'Second note' });
+  await act(async () => journal.save(true));
+  expect(journal.entry?.bookmarked).toBe(true);
+  const restored = new InMemoryPrivateRepository(repository.exportSnapshot());
+  expect(restored.placeJournalFor(second.id)?.bookmarked).toBe(true);
+  await act(async () => journal.setDraft('Unsaved edits'));
+  await act(async () => journal.toggleBookmark());
+  expect(journal.draft).toBe('Unsaved edits');
+  expect(repository.placeJournalFor(second.id)).toMatchObject({
+    bookmarked: false,
+    note: 'Second note',
+  });
+  expect(repository.placeJournalFor(second.id)?.checkIns).toHaveLength(1);
+});
+it('publishes bookmarks only after a successful write and removes an empty record', async () => {
+  const { repository, Harness, commit } = setup();
+  await act(async () => {
+    root = create(createElement(Harness));
+  });
+  commit.mockRejectedValueOnce(new Error('Storage full'));
+  await act(async () => journal.toggleBookmark());
+  expect(repository.placeJournalFor(first.id)).toBeNull();
+  expect(journal.status).toContain('Storage full');
+  await act(async () => journal.toggleBookmark());
+  expect(repository.placeJournalFor(first.id)?.bookmarked).toBe(true);
+  await act(async () => journal.toggleBookmark());
+  expect(repository.placeJournalFor(first.id)).toBeNull();
+});

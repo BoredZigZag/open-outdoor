@@ -1,8 +1,11 @@
+import { FieldArt } from './FieldArt';
+import { designTokens as tokens, palettes } from '@open-outdoor/shared';
 import { useState } from 'react';
 import { View } from 'react-native';
 import { type NativeTrackingMode } from './nativeSpikes';
 import { ProductText as Text } from './accessibility';
 import {
+  ProductIconButton,
   ProductButton,
   ProductDisclosure,
   ProductIcon,
@@ -86,7 +89,7 @@ export function RecordedPathPreview({ display }: { display: RecordedHikeDisplay 
             width: segment.length,
             height: 4,
             borderRadius: 2,
-            backgroundColor: p.accent,
+            backgroundColor: p.route,
             transform: [{ rotate: `${segment.angle}rad` }],
           }}
         />
@@ -105,7 +108,11 @@ export function RecordingScreen({
   capture,
   mode,
   onMode,
+  onSettings,
+  onMap,
 }: {
+  onSettings: () => void;
+  onMap: () => void;
   capture: HikeCaptureActions;
   mode: NativeTrackingMode;
   onMode: (mode: NativeTrackingMode) => void;
@@ -114,6 +121,11 @@ export function RecordingScreen({
   const display = capture.view?.state === 'saved' ? null : (capture.view?.display ?? null);
   const active = capture.state === 'recording' || capture.state === 'paused';
   const [modeOpen, setModeOpen] = useState(false);
+  const day = p === palettes.light;
+  const route = display?.route;
+  const seconds = display?.recordedSeconds ?? 0;
+  const speed =
+    route && seconds > 0 ? ((route.distanceM * 3.6) / seconds).toFixed(1) + ' km/h' : null;
   const stateLabel = {
     idle: 'Ready',
     recording: 'Recording',
@@ -121,132 +133,311 @@ export function RecordingScreen({
     recoverable: 'Interrupted',
   }[capture.state];
   return (
-    <View style={{ gap: 20 }}>
-      <Text
-        accessibilityLiveRegion="polite"
+    <View style={{ marginHorizontal: -tokens.space.xl }}>
+      <View style={{ minHeight: 285 }}>
+        <FieldArt
+          scene={day ? 'dawn' : 'night'}
+          height={285}
+          style={{ borderRadius: 0, width: '100%', position: 'absolute' }}
+        />
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            paddingHorizontal: 22,
+            paddingTop: 6,
+          }}
+        >
+          <Text
+            accessibilityRole="header"
+            style={{
+              flex: 1,
+              color: p.text,
+              fontFamily: 'Georgia',
+              fontSize: 39,
+              letterSpacing: -1,
+            }}
+          >
+            Track
+          </Text>
+          <ProductIconButton label="Settings" icon="settings" onPress={onSettings} />
+        </View>
+        <View
+          style={{ alignSelf: 'flex-end', marginRight: 18, marginTop: 'auto', marginBottom: 42 }}
+        >
+          <ProductButton
+            label="Map"
+            icon="map"
+            hint="Return to the map and current track"
+            onPress={onMap}
+          />
+        </View>
+      </View>
+      <View
         style={{
-          color: capture.state === 'recoverable' ? p.caution : p.accent,
-          backgroundColor: p.selected,
-          alignSelf: 'flex-start',
-          borderRadius: 24,
-          paddingHorizontal: 14,
-          paddingVertical: 6,
+          marginTop: -30,
+          paddingHorizontal: 22,
+          paddingTop: 20,
+          borderTopLeftRadius: 30,
+          borderTopRightRadius: 30,
+          backgroundColor: p.background,
+          gap: 12,
         }}
       >
-        {stateLabel}
-      </Text>
-      {active ? (
-        <Text
-          accessibilityLabel={`Recorded time ${recordingTime(display?.recordedSeconds ?? 0)}`}
-          style={{ color: p.text, fontSize: 34, fontWeight: '700', fontVariant: ['tabular-nums'] }}
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 6,
+          }}
         >
-          {recordingTime(display?.recordedSeconds ?? 0)}
+          <Text
+            accessibilityLiveRegion="polite"
+            style={{
+              color:
+                capture.state === 'recoverable' || capture.state === 'paused'
+                  ? p.caution
+                  : p.accent,
+              fontSize: 13,
+              letterSpacing: 1.5,
+              textTransform: 'uppercase',
+              fontWeight: '700',
+            }}
+          >
+            ● {stateLabel}
+          </Text>
+          <View
+            style={{
+              flexDirection: 'row',
+              gap: 6,
+              alignItems: 'center',
+              backgroundColor: p.selected,
+              paddingVertical: 6,
+              paddingHorizontal: 12,
+              borderRadius: 22,
+            }}
+          >
+            <ProductIcon name="signal" size={17} color={p.accent} />
+            <Text
+              accessibilityLabel={`GPS ${display?.gpsQuality ?? 'Unknown'}`}
+              style={{ fontSize: 14, fontWeight: '600', flexShrink: 1 }}
+            >
+              GPS {display?.gpsQuality ?? '—'}
+            </Text>
+          </View>
+        </View>
+        <Text
+          accessibilityLabel={`Recorded time ${recordingTime(seconds)}`}
+          style={{
+            textAlign: 'center',
+            fontSize: tokens.type.timer,
+            letterSpacing: -1.8,
+            lineHeight: 64,
+            fontWeight: '600',
+            fontVariant: ['tabular-nums'],
+          }}
+        >
+          {recordingTime(seconds)}
         </Text>
-      ) : null}
-      <RecordedPathPreview display={display} />
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
-        <ProductMetric
-          label="Distance"
-          value={display?.route ? `${(display.route.distanceM / 1000).toFixed(1)} km` : null}
-        />
-        <ProductMetric
-          label="Ascent"
-          value={
-            display?.route?.ascentM === undefined ? null : `${Math.round(display.route.ascentM)} m`
-          }
-        />
-        <ProductMetric
-          label="GPS"
-          value={display?.gpsQuality ?? null}
-          degraded={display?.gpsQuality === 'Degraded' || display?.gpsQuality === 'Poor'}
-        />
-      </View>
-      {capture.state === 'idle' ? (
-        <>
-          <ProductRow
-            title="Recording mode"
-            subtitle={recordingModes[mode]}
-            icon="track"
-            onPress={() => setModeOpen(!modeOpen)}
+        <View
+          style={{
+            flexDirection: 'row',
+            flexWrap: 'wrap',
+            gap: 8,
+            borderBottomWidth: 1,
+            borderColor: p.rule,
+            paddingBottom: 8,
+          }}
+        >
+          <ProductMetric
+            label="Distance"
+            value={route ? `${(route.distanceM / 1000).toFixed(2)} km` : null}
           />
-          {modeOpen ? (
-            <View style={{ gap: 8 }}>
-              {(Object.keys(recordingModes) as NativeTrackingMode[]).map((value) => (
-                <ProductButton
-                  key={value}
-                  label={recordingModes[value]}
-                  hint={`Choose ${recordingModes[value]} recording`}
-                  selected={mode === value}
-                  onPress={() => {
-                    onMode(value);
-                    setModeOpen(false);
-                  }}
-                />
-              ))}
-            </View>
-          ) : null}
-          <ProductButton
-            label="Start recording"
-            hint="Start private location and elevation recording"
-            primary
-            disabled={!capture.available || capture.busy}
-            onPress={() => capture.onStart()}
+          <ProductMetric
+            label="Ascent"
+            value={route?.ascentM === undefined ? null : `${Math.round(route.ascentM)} m`}
           />
-          <ProductDisclosure title="Location access" icon="location">
-            <LocationAccessControls
-              access={capture.locationAccess}
-              disabled={!capture.available || capture.busy}
+          <ProductMetric
+            label="Avg. speed"
+            value={speed}
+            degraded={display?.gpsQuality === 'Degraded' || display?.gpsQuality === 'Poor'}
+          />
+        </View>
+        {active || capture.state === 'recoverable' ? <ElevationStrip display={display} /> : null}
+        {capture.state === 'idle' ? (
+          <>
+            <ProductRow
+              title="Recording mode"
+              subtitle={recordingModes[mode]}
+              icon="track"
+              onPress={() => setModeOpen(!modeOpen)}
             />
+            {modeOpen ? (
+              <View style={{ gap: 8 }}>
+                {(Object.keys(recordingModes) as NativeTrackingMode[]).map((value) => (
+                  <ProductButton
+                    key={value}
+                    label={recordingModes[value]}
+                    hint={`Choose ${recordingModes[value]} recording`}
+                    selected={mode === value}
+                    onPress={() => {
+                      onMode(value);
+                      setModeOpen(false);
+                    }}
+                  />
+                ))}
+              </View>
+            ) : null}
+            <ProductButton
+              icon="play"
+              label="Start recording"
+              hint="Start private location and elevation recording"
+              primary
+              disabled={!capture.available || capture.busy}
+              onPress={() => capture.onStart()}
+            />
+            <ProductDisclosure title="Location access" icon="location">
+              <LocationAccessControls
+                access={capture.locationAccess}
+                disabled={!capture.available || capture.busy}
+              />
+            </ProductDisclosure>
+          </>
+        ) : capture.state === 'recoverable' ? (
+          <>
+            <Text style={{ color: p.text }}>Resume from the last saved checkpoint.</Text>
+            <ProductButton
+              label="Resume hike"
+              hint="Recover the interrupted recording from durable samples"
+              primary
+              disabled={!capture.available || capture.busy}
+              onPress={capture.onRecover}
+            />
+            <ProductButton
+              label="Discard hike…"
+              hint="Confirm before permanently discarding the interrupted hike"
+              destructive
+              disabled={capture.busy}
+              onPress={capture.onDiscard}
+            />
+          </>
+        ) : (
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+            <ProductButton
+              variant="inline"
+              icon={capture.state === 'paused' ? 'play' : 'pause'}
+              label={capture.state === 'paused' ? 'Resume' : 'Pause'}
+              hint={
+                capture.state === 'paused'
+                  ? 'Continue recording in a new segment'
+                  : 'Stop sensors and preserve a pause gap'
+              }
+              primary
+              disabled={capture.busy}
+              onPress={capture.state === 'paused' ? capture.onResume : capture.onPause}
+            />
+            <ProductButton
+              variant="inline"
+              icon="stop"
+              label="Finish hike"
+              hint="Review this hike before saving"
+              disabled={capture.busy}
+              onPress={capture.onFinish}
+            />
+          </View>
+        )}
+        {display ? (
+          <ProductDisclosure title="Recorded path" icon="track">
+            <RecordedPathPreview display={display} />
           </ProductDisclosure>
-        </>
-      ) : capture.state === 'recoverable' ? (
-        <>
-          <Text style={{ color: p.text }}>Resume from the last saved checkpoint.</Text>
-          <ProductButton
-            label="Resume hike"
-            hint="Recover the interrupted recording from durable samples"
-            primary
-            disabled={!capture.available || capture.busy}
-            onPress={capture.onRecover}
-          />
-          <ProductButton
-            label="Discard hike…"
-            hint="Confirm before permanently discarding the interrupted hike"
-            destructive
-            disabled={capture.busy}
-            onPress={capture.onDiscard}
-          />
-        </>
-      ) : (
-        <>
-          <ProductButton
-            label={capture.state === 'paused' ? 'Resume' : 'Pause'}
-            hint={
-              capture.state === 'paused'
-                ? 'Continue recording in a new segment'
-                : 'Stop sensors and preserve a pause gap'
-            }
-            primary
-            disabled={capture.busy}
-            onPress={capture.state === 'paused' ? capture.onResume : capture.onPause}
-          />
-          <ProductButton
-            label="Finish hike"
-            hint="Review this hike before saving"
-            disabled={capture.busy}
-            onPress={capture.onFinish}
-          />
-        </>
-      )}
-      {capture.status.startsWith('Ready') ||
-      /^Recording |^Paused |^Resumed /.test(capture.status) ? null : (
-        <Text
-          accessibilityLiveRegion="polite"
-          style={{ color: p.text, fontSize: 14, lineHeight: 20 }}
-        >
-          {capture.status}
+        ) : null}
+        {capture.status.startsWith('Ready') ||
+        /^Recording |^Paused |^Resumed /.test(capture.status) ? null : (
+          <Text
+            accessibilityLiveRegion="polite"
+            style={{ color: p.text, fontSize: 14, lineHeight: 20 }}
+          >
+            {capture.status}
+          </Text>
+        )}
+      </View>
+    </View>
+  );
+}
+
+// Pair only adjacent samples within one segment. A missing height or pause breaks the stroke.
+function ElevationStrip({ display }: { display: RecordedHikeDisplay | null }) {
+  const p = usePalette();
+  const [width, setWidth] = useState(280);
+  const route = display?.route;
+  const min = route?.minimumElevationM,
+    max = route?.maximumElevationM;
+  if (
+    !route ||
+    route.elevationSource === 'unavailable' ||
+    min == null ||
+    max == null ||
+    route.distanceM <= 0 ||
+    route.samples.length < 2
+  )
+    return <Text style={{ color: p.muted }}>Waiting for usable elevations</Text>;
+  const label = display?.relativeElevation ? 'Elevation change' : 'Elevation';
+  const x = (d: number) => width * Math.max(0, Math.min(1, d / route.distanceM));
+  const y = (h: number) => 76 - (70 * (h - min)) / Math.max(1, max - min);
+  return (
+    <View
+      accessible
+      accessibilityLabel={`${label} ${Math.round(min)} to ${Math.round(max)} metres`}
+    >
+      <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+        <ProductIcon name="explore" color={p.accent} size={19} />
+        <Text style={{ fontWeight: '600', flexShrink: 1 }}>{label}</Text>
+        <Text style={{ marginLeft: 'auto', fontSize: 14, color: p.muted }}>
+          {Math.round(min)} – {Math.round(max)} m
         </Text>
-      )}
+      </View>
+      <View
+        style={{ height: 84, borderBottomWidth: 1, borderColor: p.rule }}
+        onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+      >
+        {route.samples.slice(1).map((b, i) => {
+          const a = route.samples[i]!;
+          if (a[4] !== b[4] || a[1] === null || b[1] === null) return null;
+          const dx = x(b[0]) - x(a[0]),
+            dy = y(b[1]) - y(a[1]),
+            length = Math.hypot(dx, dy);
+          return (
+            <View key={i}>
+              <View
+                style={{
+                  position: 'absolute',
+                  left: x(a[0]),
+                  top: Math.max(y(a[1]), y(b[1])),
+                  height: 83 - Math.max(y(a[1]), y(b[1])),
+                  width: Math.max(1, dx),
+                  backgroundColor: p.accent,
+                  opacity: 0.16,
+                }}
+              />
+              <View
+                style={{
+                  position: 'absolute',
+                  left: x(a[0]) + (dx - length) / 2,
+                  top: y(a[1]) + dy / 2,
+                  width: length,
+                  height: 2.5,
+                  borderRadius: 2,
+                  backgroundColor: p.accent,
+                  transform: [{ rotate: `${Math.atan2(dy, dx)}rad` }],
+                }}
+              />
+            </View>
+          );
+        })}
+      </View>
     </View>
   );
 }

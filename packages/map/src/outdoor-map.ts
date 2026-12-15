@@ -284,7 +284,7 @@ export function createOutdoorPlaceLayerStyles(density: OutdoorMarkerDensity = 'a
       minzoom: config.minimumZoom,
       filter: ['has', 'point_count'],
       paint: {
-        'circle-color': '#cf5726',
+        'circle-color': '#13543e',
         'circle-radius': ['step', ['get', 'point_count'], 17, 10, 21, 50, 27, 200, 33],
         'circle-stroke-color': '#ffffff',
         'circle-stroke-width': 3,
@@ -310,7 +310,7 @@ export function createOutdoorPlaceLayerStyles(density: OutdoorMarkerDensity = 'a
       filter: ['!', ['has', 'point_count']],
       paint: {
         'circle-color': categoryColor,
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], individualMinZoom, 9, 17, 13],
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], individualMinZoom, 11, 17, 15],
         'circle-stroke-color': '#ffffff',
         'circle-stroke-width': 2,
       },
@@ -347,7 +347,7 @@ export function createOutdoorPlaceLayerStyles(density: OutdoorMarkerDensity = 'a
         'text-font': ['Open Outdoor Noto Sans'],
       },
       paint: {
-        'text-color': '#182e36',
+        'text-color': '#143b2d',
         'text-halo-color': '#ffffff',
         'text-halo-width': 1.5,
       },
@@ -546,7 +546,7 @@ export const outdoorLayerStyles = [
     id: 'state-fill',
     type: 'fill',
     filter: ['==', ['get', 'kind'], 'boundary'],
-    paint: { 'fill-color': '#e9e9dd', 'fill-opacity': 1 },
+    paint: { 'fill-color': '#faf8ef', 'fill-opacity': 1 },
   },
   {
     id: 'state-outline',
@@ -558,13 +558,13 @@ export const outdoorLayerStyles = [
     id: 'dec-land',
     type: 'fill',
     filter: ['==', ['get', 'kind'], 'land'],
-    paint: { 'fill-color': '#87b88b', 'fill-opacity': 0.62 },
+    paint: { 'fill-color': '#92bd92', 'fill-opacity': 0.62 },
   },
   {
     id: 'dec-land-outline',
     type: 'line',
     filter: ['==', ['get', 'kind'], 'land'],
-    paint: { 'line-color': '#37683f', 'line-width': 0.6 },
+    paint: { 'line-color': '#13543e', 'line-width': 1, 'line-dasharray': [5, 2] },
   },
   {
     id: 'dec-road',

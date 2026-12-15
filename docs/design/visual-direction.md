@@ -1,14 +1,30 @@
 # Open Outdoor visual direction
 
-The approved [Visual Design Guide](Open%20Outdoor%20Visual%20Design%20Guide.docx) covers the whole app: 34 phone states, a wide layout, and all 24 field states. Its concept views use synthetic examples. The implementation keeps forest green, warm linen, sage, ochre, and the existing route, location, and warning colors.
+**Field Atlas II** is the approved second pass. The [Visual Design Guide](Open%20Outdoor%20Visual%20Design%20Guide.docx) shows how the design works across the app. The [product design system](../reference/PRODUCT_DESIGN_SYSTEM.md) defines the implementation and acceptance checks.
+
+![Wide Explore with an illustrative preserve and campground](app-desktop-current.png)
+
+## Identity
+
+The gold sun rises above overlapping ridges. The lower peak reflects them in water. Use the [original mark and opaque app icon](../../apps/mobile/assets/README.md) with clear space. Set the name as **Open Outdoor**. Field Atlas II names the visual system.
+
+Deep forest ink and warm linen carry the text. Sage groups related choices, ochre draws attention to a category or caution, and berry traces a route. Keep labels and meaningful symbols visible in every appearance. Georgia gives page and place names their distinctive shape. Use system text for actions, source evidence and measurements.
+
+Seven locally bundled landscape prints carry the identity into Track, Saved, place details, Settings and recovery screens. Use the campsite scene for camping categories and the forest for land. Render facts as live text. A decorative print conveys neither the appearance of a real site nor permission to use it.
 
 ## Navigation and discovery
 
 - Explore fills the screen above the bottom navigation. Search and Settings float over the map; categories, layers, and marker detail remain nearby. Place selection opens a compact preview. Place evidence, notes, tools, and the legend use separate scrolling system sheets.
 - Search uses flat place rows and retained query/category state. Categories filter local and installed-package results before the result limit. Going through Settings or another tab preserves the mounted map, selection, filters, and camera.
-- Track centers readiness, durable recorded time, a path preview, distance, ascent, and GPS quality. Recording mode and location explanations stay secondary. Pause, resume, recovery, and discard retain their existing recorder behavior. Finish opens a review; Save hike performs the durable finish operation. Failed saves remain available for retry.
-- Saved separates hikes from places. Finished hikes show their actual names and dates, with the first hike's durable path preview. Notes and check-ins open directly and remain available after their map package is removed. Empty states lead directly to recording or exploration.
+- Track pairs a daylight or night print with elapsed time, distance, ascent, average speed and GPS quality. The elevation strip uses recorded heights and leaves gaps across pauses and missing samples. Expand Recorded path for the actual trace. Recording mode and location explanations stay secondary. Pause, resume, recovery, and discard retain their existing recorder behavior. Finish opens a review; Save hike performs the durable finish operation. Failed saves remain available for retry.
+- Saved separates hikes from places. The first hike appears on an illustrated cover with its name, date, distance and time. Its path remains available in a disclosure. Bookmarks share the protected journal with notes and check-ins. Removing a bookmark preserves those records. Notes and check-ins open directly and remain available after their map package is removed. Empty states lead directly to recording or exploration.
 - Explore, Search, Track, and Saved remain labeled and reachable. Navigation occupies its own bottom safe-area row; content scrolls above it.
+
+## Campgrounds, land and points of interest
+
+Show category, name and origin together in the selection sheet. Keep access and available actions visible before a user opens full details. Use the trail profile for mapped hikes. A campground can summarize up to five supplied amenities above the full description, activities, hours, fees, source date and attribution. Omit absent facilities and keep missing access explicit. Distinguish a source’s community check-ins from a personal entry under My note.
+
+A land boundary describes mapped extent. Camping eligibility, restrictions and closures require evidence from the source. The legend pairs each camping status with a mark and explanation. Respect disabled navigation on restricted destinations, including external handoffs. Keep public, private and unknown origins distinct. The unfiltered map key retains all 32 place categories.
 
 ## Settings and map inventory
 
@@ -22,7 +38,7 @@ Add a map supports Files, laptop packages, and GeoJSON. GeoJSON is validated bef
 
 ## Components and accessibility
 
-Serif headings, quiet surfaces, 14-point control corners, 22-point cards, and 26-point place previews establish the hierarchy. Controls retain 52-point targets, native text scaling, focus outlines, accessible names, and explicit selection. Light, dark, and high-contrast appearances share semantic colors; default native text follows the active palette.
+Serif headings, quiet surfaces, 17-point control corners, 23-point cards, and 30-point sheets establish the hierarchy. Controls retain 52-point targets, native text scaling, focus outlines, accessible names, and explicit selection. Light, dark, and high-contrast appearances share semantic colors; default native text follows the active palette.
 
 Unknown metrics display an em dash with an accessible “Unknown” label. Place access warnings and navigation restrictions remain at the decision point. Recorded paths are solid and planned paths dashed. Preview downsampling preserves pause gaps and uses durable coordinates. The live GPS position and last recorded position remain distinct. Native attribution is positioned outside the preview card.
 
@@ -34,4 +50,4 @@ System sheets support Back, screen-reader escape, scrolling, and keyboard avoida
 
 Native workflow regressions cover map retention, package visibility and coverage, import review/persistence/failure, and recording review/return/save retry. Separate connected and offline map checks exercise real bundled archives and exact installed place coordinates. Release contracts retain recorder, source, privacy, and diagnostic requirements despite shorter visible labels.
 
-The earlier PNGs in this directory document the previous browser iteration; the approved guide preserves those references alongside the new concepts. Map styling, icons, path previews, and vector illustrations are project-authored. Geographic sources, bundled fonts, and native map libraries retain their existing attribution and license notices. No geographic data, source rights, or private schema changes are introduced by this visual iteration.
+The checked-in screenshots show the synthetic browser build in [Explore](app-explore-mobile-current.png), [Search](app-search-mobile-current.png), [Track](app-track-mobile-current.png), [Saved](app-saved-mobile-current.png) and [Settings](app-settings-mobile-current.png). Browser bookmarks last until reload. The iOS app stores an optional bookmark flag in its existing private journal. Existing snapshots remain readable. Geographic sources, map fonts, native libraries and attribution retain their existing licenses.

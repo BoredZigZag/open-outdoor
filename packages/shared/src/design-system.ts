@@ -9,9 +9,9 @@ export const designTokens = {
 
   space: { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 },
 
-  type: { caption: 14, body: 17, title: 23, display: 34, lineHeight: 26 },
+  type: { caption: 14, body: 17, title: 23, display: 39, timer: 54, eyebrow: 12, lineHeight: 26 },
 
-  radius: { control: 14, card: 22, badge: 24 },
+  radius: { control: 17, card: 23, badge: 26, sheet: 30 },
 
   border: { normal: 2, selected: 3 },
 
@@ -26,19 +26,21 @@ export const designTokens = {
 
 export const palettes = {
   light: {
-    background: '#f5f4ec',
+    background: '#faf8ef',
 
-    surface: '#ffffff',
+    surface: '#fffef8',
+    rule: '#d6ddcf',
+    warm: '#f8eacb',
 
-    text: '#183c2f',
+    text: '#143b2d',
 
-    muted: '#50665b',
+    muted: '#51675d',
 
-    accent: '#245c42',
+    accent: '#13543e',
 
     onAccent: '#ffffff',
 
-    selected: '#e2eddf',
+    selected: '#e4ecdf',
 
     border: '#718478',
 
@@ -50,29 +52,31 @@ export const palettes = {
 
     focus: '#8645a0',
 
-    land: '#dce5cc',
+    land: '#d7e6cf',
 
-    water: '#b7d7e5',
+    water: '#96cdd0',
 
-    route: '#943562',
+    route: '#9c325b',
 
     location: '#164fbc',
   },
 
   dark: {
-    background: '#101e18',
+    background: '#102820',
 
-    surface: '#1b3025',
+    surface: '#1a372c',
+    rule: '#456153',
+    warm: '#48381d',
 
-    text: '#f4f3e9',
+    text: '#faf6e7',
 
-    muted: '#bccbd0',
+    muted: '#bdd0c3',
 
-    accent: '#b7d99d',
+    accent: '#b4dcad',
 
     onAccent: '#15281c',
 
-    selected: '#304a36',
+    selected: '#2b4b3c',
 
     border: '#97ad9c',
 
@@ -97,12 +101,14 @@ export const palettes = {
     background: '#000000',
 
     surface: '#000000',
+    rule: '#ffffff',
+    warm: '#121212',
 
     text: '#ffffff',
 
     muted: '#eeeeee',
 
-    accent: '#a5eaff',
+    accent: '#b2eeff',
 
     onAccent: '#000000',
 
@@ -146,13 +152,341 @@ export type IconName =
   | 'location'
   | 'folder'
   | 'pause'
-  | 'close';
+  | 'close'
+  | 'compass'
+  | 'map'
+  | 'layers'
+  | 'tent'
+  | 'tree'
+  | 'water'
+  | 'sun'
+  | 'back'
+  | 'note'
+  | 'play'
+  | 'signal'
+  | 'directions'
+  | 'filter'
+  | 'pin'
+  | 'table'
+  | 'car'
+  | 'hut';
 
 /** Original 24-unit line geometry; render without a downloaded icon font. */
 
 export const iconPaths: Readonly<
   Record<IconName, readonly (readonly (readonly [number, number])[])[]>
 > = {
+  compass: [
+    [
+      [16, 7],
+      [13.5, 13.5],
+      [7, 17],
+      [10.5, 10.5],
+      [16, 7],
+    ],
+  ],
+  map: [
+    [
+      [2, 6],
+      [9, 3],
+      [15, 6],
+      [22, 3],
+      [22, 18],
+      [15, 21],
+      [9, 18],
+      [2, 21],
+      [2, 6],
+    ],
+    [
+      [9, 3],
+      [9, 18],
+    ],
+    [
+      [15, 6],
+      [15, 21],
+    ],
+  ],
+  layers: [
+    [
+      [2, 8],
+      [12, 3],
+      [22, 8],
+      [12, 13],
+      [2, 8],
+    ],
+    [
+      [2, 12],
+      [12, 17],
+      [22, 12],
+    ],
+    [
+      [2, 16],
+      [12, 21],
+      [22, 16],
+    ],
+  ],
+  tent: [
+    [
+      [2, 20],
+      [14, 3],
+    ],
+    [
+      [22, 20],
+      [10, 3],
+    ],
+    [
+      [2, 20],
+      [22, 20],
+    ],
+    [
+      [9, 20],
+      [12, 14],
+      [15, 20],
+    ],
+  ],
+  tree: [
+    [
+      [12, 2],
+      [5, 12],
+      [8, 12],
+      [3, 18],
+      [21, 18],
+      [16, 12],
+      [19, 12],
+      [12, 2],
+    ],
+    [
+      [12, 18],
+      [12, 22],
+    ],
+  ],
+  water: [
+    [
+      [12, 2],
+      [6, 11],
+      [5, 15],
+      [7, 19],
+      [12, 22],
+      [17, 19],
+      [19, 15],
+      [18, 11],
+      [12, 2],
+    ],
+    [
+      [9, 15],
+      [11, 18],
+    ],
+  ],
+  sun: [
+    [
+      [12, 1],
+      [12, 3],
+    ],
+    [
+      [12, 21],
+      [12, 23],
+    ],
+    [
+      [1, 12],
+      [3, 12],
+    ],
+    [
+      [21, 12],
+      [23, 12],
+    ],
+    [
+      [4, 4],
+      [6, 6],
+    ],
+    [
+      [18, 18],
+      [20, 20],
+    ],
+    [
+      [4, 20],
+      [6, 18],
+    ],
+    [
+      [18, 6],
+      [20, 4],
+    ],
+  ],
+  back: [
+    [
+      [15, 5],
+      [8, 12],
+      [15, 19],
+    ],
+  ],
+  note: [
+    [
+      [5, 3],
+      [19, 3],
+      [19, 21],
+      [5, 21],
+      [5, 3],
+    ],
+    [
+      [9, 8],
+      [15, 8],
+    ],
+    [
+      [9, 12],
+      [15, 12],
+    ],
+    [
+      [9, 16],
+      [12, 16],
+    ],
+  ],
+  play: [
+    [
+      [6, 4],
+      [19, 12],
+      [6, 20],
+      [6, 4],
+    ],
+  ],
+  signal: [
+    [
+      [4, 19],
+      [4, 17],
+    ],
+    [
+      [9, 19],
+      [9, 13],
+    ],
+    [
+      [14, 19],
+      [14, 9],
+    ],
+    [
+      [19, 19],
+      [19, 5],
+    ],
+  ],
+  directions: [
+    [
+      [3, 10],
+      [21, 3],
+      [14, 21],
+      [11, 13],
+      [3, 10],
+    ],
+  ],
+  filter: [
+    [
+      [3, 8],
+      [9, 8],
+    ],
+    [
+      [13, 8],
+      [21, 8],
+    ],
+    [
+      [3, 16],
+      [13, 16],
+    ],
+    [
+      [17, 16],
+      [21, 16],
+    ],
+    [
+      [9, 6],
+      [13, 6],
+      [13, 10],
+      [9, 10],
+      [9, 6],
+    ],
+    [
+      [13, 14],
+      [17, 14],
+      [17, 18],
+      [13, 18],
+      [13, 14],
+    ],
+  ],
+  pin: [
+    [
+      [12, 22],
+      [6, 14],
+      [4, 9],
+      [6, 4],
+      [12, 1],
+      [18, 4],
+      [20, 9],
+      [18, 14],
+      [12, 22],
+    ],
+  ],
+  table: [
+    [
+      [3, 15],
+      [21, 15],
+    ],
+    [
+      [7, 6],
+      [17, 6],
+    ],
+    [
+      [5, 21],
+      [11, 6],
+    ],
+    [
+      [19, 21],
+      [13, 6],
+    ],
+  ],
+  car: [
+    [
+      [3, 17],
+      [3, 9],
+      [6, 4],
+      [18, 4],
+      [21, 9],
+      [21, 17],
+      [3, 17],
+    ],
+    [
+      [3, 10],
+      [21, 10],
+    ],
+    [
+      [6, 14],
+      [7, 14],
+    ],
+    [
+      [17, 14],
+      [18, 14],
+    ],
+    [
+      [5, 17],
+      [5, 20],
+    ],
+    [
+      [19, 17],
+      [19, 20],
+    ],
+  ],
+  hut: [
+    [
+      [3, 11],
+      [12, 3],
+      [21, 11],
+    ],
+    [
+      [5, 10],
+      [5, 21],
+      [19, 21],
+      [19, 10],
+    ],
+    [
+      [10, 21],
+      [10, 14],
+      [14, 14],
+      [14, 21],
+    ],
+  ],
   settings: [
     [
       [12, 2],
@@ -267,16 +601,20 @@ export const iconPaths: Readonly<
 
   track: [
     [
-      [5, 4],
-
-      [19, 12],
-
-      [5, 20],
-
-      [5, 4],
+      [7, 20],
+      [16, 20],
+      [19, 19],
+      [20, 16],
+      [19, 13],
+      [16, 12],
+      [8, 12],
+      [5, 11],
+      [4, 8],
+      [5, 5],
+      [8, 4],
+      [14, 4],
     ],
   ],
-
   saved: [
     [
       [6, 3],
@@ -462,6 +800,14 @@ export const iconPaths: Readonly<
 export const iconCircles: Partial<
   Record<IconName, readonly { cx: number; cy: number; r: number }[]>
 > = {
+  info: [{ cx: 12, cy: 12, r: 10 }],
+  compass: [{ cx: 12, cy: 12, r: 10 }],
+  sun: [{ cx: 12, cy: 12, r: 5 }],
+  pin: [{ cx: 12, cy: 9, r: 3 }],
+  track: [
+    { cx: 4, cy: 20, r: 2.6 },
+    { cx: 17, cy: 4, r: 2.6 },
+  ],
   search: [{ cx: 9.5, cy: 9.5, r: 6.5 }],
 };
 

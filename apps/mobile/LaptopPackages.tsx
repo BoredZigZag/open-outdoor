@@ -31,6 +31,7 @@ export function LaptopPackages({
   useAnnouncement(service.laptopBusy ? '' : service.laptopStatus);
   const inputStyle = {
     color: palette.text,
+    fontSize: 17,
     borderColor: palette.border,
     borderWidth: 1,
     borderRadius: 16,
@@ -60,9 +61,19 @@ export function LaptopPackages({
             <View
               accessible
               accessibilityLabel={`Transfer phase ${service.laptopProgress.phase}`}
-              style={{ backgroundColor: palette.selected, borderRadius: 14, padding: 16 }}
+              style={{ backgroundColor: palette.selected, borderRadius: 18, padding: 18, gap: 6 }}
             >
-              <Text style={{ fontWeight: '700' }}>{service.laptopProgress.phase}</Text>
+              <Text
+                style={{
+                  color: palette.accent,
+                  letterSpacing: 1.4,
+                  textTransform: 'uppercase',
+                  fontSize: 13,
+                  fontWeight: '700',
+                }}
+              >
+                {service.laptopProgress.phase}
+              </Text>
               <Text>Keep the app open.</Text>
             </View>
           )}
@@ -97,7 +108,7 @@ export function LaptopPackages({
               )}
             </>
           )}
-          <Text accessibilityRole="header" style={{ fontWeight: '700' }}>
+          <Text accessibilityRole="header" style={{ fontFamily: 'Georgia', fontSize: 23 }}>
             Connect to laptop
           </Text>
           <Text>
@@ -314,7 +325,15 @@ export function LaptopPackages({
                       (current) => current.sha256 === entry.sha256 && !current.integrityError,
                     );
                     return (
-                      <View key={entry.state} style={{ gap: 6, marginVertical: 6 }}>
+                      <View
+                        key={entry.state}
+                        style={{
+                          gap: 8,
+                          paddingVertical: 12,
+                          borderTopWidth: 1,
+                          borderTopColor: palette.rule,
+                        }}
+                      >
                         <Text style={{ fontWeight: '700' }}>{entry.name}</Text>
                         <Text>
                           {(entry.bytes / 1048576).toFixed(1)} MiB download ·{' '}

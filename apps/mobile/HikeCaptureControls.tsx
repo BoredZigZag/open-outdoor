@@ -54,6 +54,7 @@ export function HikeCaptureControls({
       ) : null}
       {capture.state === 'idle' ? (
         <ProductButton
+          icon="play"
           label={plan ? 'Record this hike' : 'Start recording'}
           primary
           hint="Record location and elevation privately while keeping this map open"
@@ -63,6 +64,7 @@ export function HikeCaptureControls({
       ) : null}
       {capture.state === 'recording' ? (
         <ProductButton
+          icon="pause"
           label="Pause"
           primary
           hint="Stop sensors without saving or discarding the hike"
@@ -72,6 +74,7 @@ export function HikeCaptureControls({
       ) : null}
       {capture.state === 'paused' ? (
         <ProductButton
+          icon="play"
           label="Resume"
           primary
           hint="Continue recording in a new segment, preserving the pause gap"
@@ -81,6 +84,7 @@ export function HikeCaptureControls({
       ) : null}
       {capture.state === 'recording' || capture.state === 'paused' ? (
         <ProductButton
+          icon="stop"
           label="Finish hike"
           hint="Review this private hike before saving"
           disabled={capture.busy}
@@ -90,12 +94,14 @@ export function HikeCaptureControls({
       {capture.state === 'recoverable' ? (
         <>
           <ProductButton
+            icon="play"
             label="Resume hike"
             hint="Continue from durable samples and restore the capture on this map"
             disabled={!capture.available || capture.busy}
             onPress={capture.onRecover}
           />
           <ProductButton
+            icon="close"
             label="Discard hike…"
             hint="Ask for confirmation before discarding the interrupted recording"
             disabled={capture.busy}

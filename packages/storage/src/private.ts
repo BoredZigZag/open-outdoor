@@ -103,6 +103,8 @@ export interface PlaceJournalEntry {
   readonly featureName: string;
   readonly note: string;
   readonly checkIns: readonly PlaceCheckIn[];
+  /** Optional so existing journals remain readable without migration. */
+  readonly bookmarked?: boolean;
   readonly updatedAt: string;
 }
 
@@ -399,6 +401,7 @@ export class InMemoryPrivateRepository {
       typeof entry.note !== 'string' ||
       entry.note.length > 5_000 ||
       !validUtcInstant(entry.updatedAt) ||
+      (entry.bookmarked !== undefined && typeof entry.bookmarked !== 'boolean') ||
       !Array.isArray(entry.checkIns) ||
       entry.checkIns.length > 10_000
     ) {
@@ -424,7 +427,8 @@ export class InMemoryPrivateRepository {
       ...draft,
       placeJournal: [
         ...draft.placeJournal.filter(({ featureId }) => featureId !== saved.featureId),
-        saved,
+        // Removing a bookmark alone should leave no private place record behind.
+        ...(saved.bookmarked === false && !saved.note && !saved.checkIns.length ? [] : [saved]),
       ],
     }));
     return structuredClone(saved);

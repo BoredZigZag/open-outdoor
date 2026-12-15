@@ -1,5 +1,6 @@
+import { FieldArt } from './FieldArt';
 import { useState } from 'react';
-import { Alert, Switch, View } from 'react-native';
+import { Alert, Switch, View, Image } from 'react-native';
 import { ProductText as Text } from './accessibility';
 import {
   ProductButton,
@@ -10,6 +11,7 @@ import {
   ProductRow,
   usePalette,
 } from './ProductComponents';
+import brandIcon from './assets/app-icon.png';
 import { LaptopPackages } from './LaptopPackages';
 import type { StatePackagesService } from './useStatePackages';
 import type { ImportedMapDatasetsService } from './useImportedMapDatasets';
@@ -46,9 +48,7 @@ function InventoryRow({
       style={{
         flexDirection: 'row',
         alignItems: 'center',
-        backgroundColor: p.surface,
-        borderRadius: 14,
-        paddingRight: 16,
+        paddingRight: 2,
         gap: 8,
       }}
     >
@@ -142,13 +142,20 @@ export function MapSettings({
   const group = (label: string) => (
     <Text
       accessibilityRole="header"
-      style={{ color: p.muted, fontSize: 14, fontWeight: '700', marginTop: 12 }}
+      style={{
+        color: p.muted,
+        fontSize: 12,
+        letterSpacing: 1.6,
+        textTransform: 'uppercase',
+        fontWeight: '700',
+        marginTop: 14,
+      }}
     >
       {label}
     </Text>
   );
   return (
-    <View style={{ gap: 12 }}>
+    <View style={{ gap: 6 }}>
       <ProductHeader
         title={title}
         onBack={() => {
@@ -159,10 +166,23 @@ export function MapSettings({
           }
         }}
       />
+      <FieldArt
+        scene={
+          page === 'private' || page === 'import'
+            ? 'camp'
+            : page === 'laptop' || page === 'add'
+              ? 'alpine'
+              : page === 'public'
+                ? 'dawn'
+                : 'forest'
+        }
+        height={page === 'index' ? 116 : 144}
+      />
       {page === 'index' ? (
         <>
           {group('Bundled')}
           <ProductRow
+            icon="map"
             title="World + regional map"
             subtitle="Always available offline"
             onPress={() => setPage('bundled')}
@@ -246,6 +266,7 @@ export function MapSettings({
           ) : null}
           <View style={{ marginTop: 20 }}>
             <ProductButton
+              icon="map"
               label="Add a map"
               hint="Install from Files or laptop, or import a private dataset"
               primary
@@ -387,6 +408,7 @@ export function MapSettings({
       {page === 'add' ? (
         <>
           <ProductRow
+            icon="folder"
             title="From Files"
             subtitle="Install a public state package"
             disabled={!statePackages.ready || statePackages.busy}
@@ -396,6 +418,7 @@ export function MapSettings({
             }}
           />
           <ProductRow
+            icon="layers"
             title="From laptop"
             subtitle="Join the laptop hotspot"
             onPress={() => setPage('laptop')}
@@ -465,7 +488,13 @@ export function MapSettings({
 export function MapNotices() {
   return (
     <View style={{ gap: 16 }}>
+      <FieldArt scene="dawn" height={170} />
       <ProductCard title="Open Outdoor">
+        <Image
+          accessible={false}
+          source={brandIcon}
+          style={{ width: 68, height: 68, borderRadius: 16 }}
+        />
         <Text>Offline maps and private hikes</Text>
       </ProductCard>
       <ProductDisclosure title="Map sources">
