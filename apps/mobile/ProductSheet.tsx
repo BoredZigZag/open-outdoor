@@ -43,7 +43,19 @@ export function ProductSheet({
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
           <View accessibilityViewIsModal onAccessibilityEscape={onClose} style={{ flex: 1 }}>
-            <View style={{ paddingHorizontal: 22 }}>
+            <View
+              style={{ paddingHorizontal: 22, borderBottomWidth: 1, borderBottomColor: p.rule }}
+            >
+              <View
+                style={{
+                  height: 5,
+                  width: 42,
+                  alignSelf: 'center',
+                  backgroundColor: p.rule,
+                  borderRadius: 6,
+                  marginTop: 8,
+                }}
+              />
               <ProductHeader title={title} onBack={onClose} />
             </View>
             <ScrollView
@@ -51,7 +63,7 @@ export function ProductSheet({
               keyboardShouldPersistTaps="handled"
               contentContainerStyle={{
                 paddingHorizontal: 22,
-                paddingTop: 8,
+                paddingTop: 16,
                 paddingBottom: 32,
                 gap: 16,
               }}

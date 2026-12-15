@@ -60,6 +60,6 @@ Public contributions use project handles, privacy-protected commit addresses, an
 
 Phase 4 connector acceptance evidence and the retired runner procedure are preserved in the [historical guide](docs/archive/phases/PHASE_4_GUIDED_ACCEPTANCE.md).
 
-The [product design system](docs/reference/PRODUCT_DESIGN_SYSTEM.md) documents WP-501 tokens, components, states and map appearances. Run `pnpm test:design:browser` for the synthetic browser acceptance matrix.
+The [Field Atlas II guide](docs/design/visual-direction.md) covers the app identity, illustrated screens and map conventions. The [product design system](docs/reference/PRODUCT_DESIGN_SYSTEM.md) documents WP-501 tokens, components and states. Run `pnpm test:design:browser` for the synthetic browser acceptance matrix.
 
 Run `pnpm phase5:quality` for WP-502/WP-503 automated accessibility and performance review. [Production quality](docs/reference/PRODUCTION_QUALITY.md) documents the owner-approved deferral of physical testing to Phase 5 end.

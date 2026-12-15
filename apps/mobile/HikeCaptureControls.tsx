@@ -4,11 +4,11 @@ import { ProductText as Text } from './accessibility';
 import { ProductButton } from './ProductComponents';
 import { LocationAccessControls } from './LocationAccessControls';
 import type { LocationAccessService } from './useLocationAccess';
-export type HikeCaptureState = 'idle' | 'recording' | 'paused' | 'recoverable';
+export type HikeCaptureState = 'idle' | 'recording' | 'paused' | 'recoverable' | 'stopped';
 export interface HikeCaptureView {
   readonly id: string;
   readonly name: string;
-  readonly state: 'recording' | 'paused' | 'recoverable' | 'saved';
+  readonly state: Exclude<HikeCaptureState, 'idle'> | 'saved';
   readonly plannedFeatureId?: string;
   readonly display: RecordedHikeDisplay;
 }
@@ -36,15 +36,17 @@ export function HikeCaptureControls({
   return (
     <View style={{ gap: 8 }}>
       <Text accessibilityLiveRegion="polite">
-        {capture.state === 'recording'
-          ? 'Recording'
-          : capture.state === 'paused'
-            ? 'Paused'
-            : capture.state === 'recoverable'
-              ? 'Hike interrupted'
-              : capture.view?.state === 'saved'
-                ? 'Saved on this device'
-                : 'Ready'}
+        {capture.state === 'stopped'
+          ? 'Stopped · Save pending'
+          : capture.state === 'recording'
+            ? 'Recording'
+            : capture.state === 'paused'
+              ? 'Paused'
+              : capture.state === 'recoverable'
+                ? 'Hike interrupted'
+                : capture.view?.state === 'saved'
+                  ? 'Saved on this device'
+                  : 'Ready'}
       </Text>
       {capture.state === 'idle' ? (
         <LocationAccessControls
@@ -54,6 +56,7 @@ export function HikeCaptureControls({
       ) : null}
       {capture.state === 'idle' ? (
         <ProductButton
+          icon="play"
           label={plan ? 'Record this hike' : 'Start recording'}
           primary
           hint="Record location and elevation privately while keeping this map open"
@@ -63,6 +66,7 @@ export function HikeCaptureControls({
       ) : null}
       {capture.state === 'recording' ? (
         <ProductButton
+          icon="pause"
           label="Pause"
           primary
           hint="Stop sensors without saving or discarding the hike"
@@ -72,6 +76,7 @@ export function HikeCaptureControls({
       ) : null}
       {capture.state === 'paused' ? (
         <ProductButton
+          icon="play"
           label="Resume"
           primary
           hint="Continue recording in a new segment, preserving the pause gap"
@@ -79,9 +84,12 @@ export function HikeCaptureControls({
           onPress={capture.onResume}
         />
       ) : null}
-      {capture.state === 'recording' || capture.state === 'paused' ? (
+      {capture.state === 'recording' ||
+      capture.state === 'paused' ||
+      capture.state === 'stopped' ? (
         <ProductButton
-          label="Finish hike"
+          icon="stop"
+          label={capture.state === 'stopped' ? 'Retry save' : 'Finish hike'}
           hint="Review this private hike before saving"
           disabled={capture.busy}
           onPress={capture.onFinish}
@@ -90,12 +98,14 @@ export function HikeCaptureControls({
       {capture.state === 'recoverable' ? (
         <>
           <ProductButton
+            icon="play"
             label="Resume hike"
             hint="Continue from durable samples and restore the capture on this map"
             disabled={!capture.available || capture.busy}
             onPress={capture.onRecover}
           />
           <ProductButton
+            icon="close"
             label="Discard hike…"
             hint="Ask for confirmation before discarding the interrupted recording"
             disabled={capture.busy}

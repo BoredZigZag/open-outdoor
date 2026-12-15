@@ -1,10 +1,6 @@
-import { ActivityLibrary, RecorderCoordinator } from '@open-outdoor/recorder';
+import { RecorderCoordinator } from '@open-outdoor/recorder';
 import { OutdoorMapAdapter } from '@open-outdoor/map';
-import {
-  InMemoryPrivateRepository,
-  migratePrivateSnapshot,
-  type PrivateDatabaseSnapshot,
-} from '@open-outdoor/storage';
+import { InMemoryPrivateRepository, type PrivateDatabaseSnapshot } from '@open-outdoor/storage';
 import type {
   ProductionTrackerAdapter,
   TrackerCheckpoint,
@@ -82,7 +78,14 @@ export class NativeTrackerAdapter implements ProductionTrackerAdapter {
     this.sessionId = inspection.sessionId;
     this.mode = inspection.mode;
     this.paused = false;
-    this.acknowledged = await nativeSpikes.trackingCheckpoint(inspection.sessionId);
+    try {
+      this.acknowledged = await nativeSpikes.trackingCheckpoint(inspection.sessionId);
+    } catch (error) {
+      // Recovery starts sensors before the database read. Close without sealing so it can be retried.
+      await nativeSpikes.stopTracking();
+      this.sessionId = null;
+      throw error;
+    }
     return checkpoint(inspection, this.acknowledged);
   }
 
@@ -135,7 +138,6 @@ export class NativeTrackerAdapter implements ProductionTrackerAdapter {
 export interface MobileApplication {
   readonly repository: InMemoryPrivateRepository;
   readonly recorder: RecorderCoordinator;
-  readonly library: ActivityLibrary;
   readonly map: OutdoorMapAdapter;
   readonly placeJournal: PlaceJournalService;
 }
@@ -153,12 +155,9 @@ export async function createMobileApplication(
   map: OutdoorMapAdapter = createOutdoorMapAdapter(),
 ): Promise<MobileApplication> {
   const stored = await nativeSpikes.loadPrivateSnapshot();
-  const snapshot =
-    stored === null
-      ? undefined
-      : migratePrivateSnapshot(JSON.parse(stored) as PrivateDatabaseSnapshot);
+  const snapshot = stored === null ? undefined : (JSON.parse(stored) as PrivateDatabaseSnapshot);
   const repository = new InMemoryPrivateRepository(snapshot);
   const { persistence, placeJournal } = createPrivatePersistence(repository, nativeSpikes);
   const recorder = new RecorderCoordinator(new NativeTrackerAdapter(), repository, persistence);
-  return { repository, recorder, library: new ActivityLibrary(repository), map, placeJournal };
+  return { repository, recorder, map, placeJournal };
 }

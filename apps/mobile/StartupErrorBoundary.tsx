@@ -2,6 +2,7 @@ import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { ScrollView, StyleSheet, Share, View } from 'react-native';
 import { palettes } from '@open-outdoor/shared';
 import { ProductText as Text } from './accessibility';
+import { FieldArt } from './FieldArt';
 import { ProductButton, ProductDisclosure } from './ProductComponents';
 
 interface StartupErrorBoundaryProps {
@@ -35,6 +36,7 @@ export class StartupErrorBoundary extends Component<
 
     return (
       <ScrollView contentContainerStyle={styles.container}>
+        <FieldArt scene="alpine" height={164} />
         <Text accessibilityRole="header" style={styles.heading}>
           App could not open
         </Text>
@@ -71,9 +73,9 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   error: {
-    backgroundColor: '#ffffff',
+    backgroundColor: palettes.light.surface,
     borderColor: palettes.light.border,
-    borderRadius: 8,
+    borderRadius: 17,
     borderWidth: 2,
     color: palettes.light.text,
     fontSize: 15,
@@ -81,8 +83,9 @@ const styles = StyleSheet.create({
   },
   heading: {
     color: palettes.light.text,
-    fontSize: 26,
-    fontWeight: '700',
+    fontSize: 34,
+    marginTop: 20,
+    fontFamily: 'Georgia',
     marginBottom: 12,
   },
 });

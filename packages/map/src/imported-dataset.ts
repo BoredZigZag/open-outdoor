@@ -7,6 +7,7 @@ import {
   type OutdoorCollection,
   type OutdoorFeature,
   type OutdoorFeatureIndex,
+  type OutdoorFeatureProperties,
 } from './outdoor-map';
 
 export const mapDatasetLimits = {
@@ -38,10 +39,18 @@ function text(value: unknown, fallback = '', maximum = 500): string {
     : fallback;
 }
 
+function utf8Bytes(value: string): number {
+  return /[^\x00-\x7f]/.test(value) ? new TextEncoder().encode(value).length : value.length;
+}
+
+function exceedsByteLimit(value: string, limit: number): boolean {
+  // Each UTF-16 code unit needs between one and three bytes in UTF-8.
+  return value.length > limit || (value.length * 3 > limit && utf8Bytes(value) > limit);
+}
+
 /** Validates structure as well as EPSG:4326 coordinates before crossing the native map bridge. */
 export function parseMapDataset(input: string, id: string, name: string): ImportedMapDataset {
-  if (!/^[a-f0-9]{64}$/.test(id)) throw new Error('Invalid dataset identifier.');
-  if (new TextEncoder().encode(input).length > mapDatasetLimits.maximumBytes) {
+  if (exceedsByteLimit(input, mapDatasetLimits.maximumBytes)) {
     throw new Error('Dataset exceeds the 20 MiB import limit.');
   }
   let document: Record<string, unknown>;
@@ -50,6 +59,18 @@ export function parseMapDataset(input: string, id: string, name: string): Import
   } catch {
     throw new Error('Choose a valid GeoJSON FeatureCollection (.geojson or .json).');
   }
+  return normalizeMapDataset(document, id, name);
+}
+
+function normalizeMapDataset(
+  document: Record<string, unknown>,
+  id: string,
+  name: string,
+  saved = false,
+): ImportedMapDataset {
+  if (!/^[a-f0-9]{64}$/.test(id)) throw new Error('Invalid dataset identifier.');
+  if (saved && document.type !== 'FeatureCollection')
+    throw new Error('Invalid saved dataset features.');
   if (document.crs !== undefined)
     throw new Error('Export as WGS84 longitude/latitude GeoJSON without a custom CRS.');
   const entries =
@@ -77,9 +98,8 @@ export function parseMapDataset(input: string, id: string, name: string): Import
       );
     if (++positions > mapDatasetLimits.maximumPositions)
       throw new Error('Dataset exceeds 200,000 coordinates. Simplify it before importing.');
-    return value.length === 3
-      ? [value[0] as number, value[1] as number, value[2] as number]
-      : [value[0] as number, value[1] as number];
+    // Both entry points own the parsed JSON, so valid positions can be reused.
+    return value;
   };
   const array = (value: unknown, minimum = 1): unknown[] => {
     if (!Array.isArray(value) || value.length < minimum)
@@ -95,11 +115,16 @@ export function parseMapDataset(input: string, id: string, name: string): Import
   };
   const polygon = (value: unknown): number[][][] => array(value).map(ring);
   const features: OutdoorFeature[] = [];
+  let expandedPropertyBytes = 0;
   const ids = new Set<string>();
   const normalizedIds = new Set<string>();
   for (const [ordinal, entry] of entries.entries()) {
+    if (features.length >= mapDatasetLimits.maximumFeatures)
+      throw new Error('Dataset exceeds 20,000 features after expanding MultiPoint geometry.');
     const feature = object(entry);
     if (feature.type !== 'Feature') throw new Error('Dataset contains an invalid GeoJSON feature.');
+    if (saved && (typeof feature.id !== 'string' || !feature.id.startsWith(`import:${id}:`)))
+      throw new Error('Invalid saved feature identifier.');
     const geometry = object(feature.geometry);
     const properties =
       feature.properties === null || feature.properties === undefined
@@ -116,12 +141,16 @@ export function parseMapDataset(input: string, id: string, name: string): Import
       case 'Point':
         geometries = [{ type: 'Point', coordinates: position(geometry.coordinates) }];
         break;
-      case 'MultiPoint':
-        geometries = array(geometry.coordinates).map((value) => ({
+      case 'MultiPoint': {
+        const points = array(geometry.coordinates);
+        if (points.length + features.length > mapDatasetLimits.maximumFeatures)
+          throw new Error('Dataset exceeds 20,000 features after expanding MultiPoint geometry.');
+        geometries = points.map((value) => ({
           type: 'Point',
           coordinates: position(value),
         }));
         break;
+      }
       case 'LineString':
         geometries = [{ type: 'LineString', coordinates: line(geometry.coordinates) }];
         break;
@@ -143,83 +172,84 @@ export function parseMapDataset(input: string, id: string, name: string): Import
           'Supported geometries: points, lines and polygons, including Multi variants.',
         );
     }
+    const sourceUrl = outdoorSourceUrl(properties.sourceUrl);
+    const kind =
+      geometry.type === 'Point' || geometry.type === 'MultiPoint'
+        ? 'poi'
+        : geometry.type === 'Polygon' || geometry.type === 'MultiPolygon'
+          ? 'land'
+          : properties.kind === 'road'
+            ? 'road'
+            : 'trail';
+    const checkIns = Array.isArray(properties.communityCheckIns)
+      ? properties.communityCheckIns.slice(0, 100).flatMap((value) => {
+          if (value === null || typeof value !== 'object' || Array.isArray(value)) return [];
+          const item = value as Record<string, unknown>;
+          return typeof item.occurredAt === 'string' && Number.isFinite(Date.parse(item.occurredAt))
+            ? [{ occurredAt: item.occurredAt, comment: text(item.comment, '', 2_000) }]
+            : [];
+        })
+      : [];
+
+    const keepId = sourceId.startsWith(`import:${id}:`) && geometries.length === 1;
+    const prefix = keepId ? sourceId : `import:${id}:${encodeURIComponent(sourceId)}:`;
+    const normalized: OutdoorFeatureProperties = {
+      id: keepId ? prefix : prefix + '0',
+      kind,
+      name: text(properties.name, text(properties.title, `Feature ${ordinal + 1}`)),
+      sourceId:
+        properties.sourceId === 'private-ioverlander' ? 'private-ioverlander' : 'imported-geojson',
+      unit: text(properties.unit, text(name)),
+      category: text(properties.category, 'other'),
+      sourceCategory: text(properties.sourceCategory, text(properties.category, 'other')),
+      upstreamSourceId: text(properties.upstreamSourceId, text(properties.sourceId)),
+      publicUse: text(
+        properties.publicUse,
+        'Imported reference; verify current access and conditions.',
+      ),
+      sourceUpdated: text(properties.sourceUpdated, 'Not supplied'),
+      ...(properties.navigationAllowed === false ? { navigationAllowed: false } : {}),
+      ...(properties.dataLicense ? { dataLicense: text(properties.dataLicense) } : {}),
+      ...(properties.dataAttribution ? { dataAttribution: text(properties.dataAttribution) } : {}),
+      ...(properties.dataTermsUrl ? { dataTermsUrl: text(properties.dataTermsUrl) } : {}),
+      ...(properties.distributionConditions
+        ? { distributionConditions: text(properties.distributionConditions) }
+        : {}),
+      origin: 'private-catalog',
+      ...normalizeOutdoorVisitorDetails(properties),
+      ...(sourceUrl ? { sourceUrl } : {}),
+      communityDescription: text(properties.communityDescription, '', 4_000),
+      communityCheckIns: checkIns,
+      communityCheckInCount:
+        typeof properties.communityCheckInCount === 'number' &&
+        Number.isSafeInteger(properties.communityCheckInCount) &&
+        properties.communityCheckInCount >= checkIns.length
+          ? properties.communityCheckInCount
+          : checkIns.length,
+    };
+    if (geometries.length > 1) {
+      // A small MultiPoint can multiply long descriptions or identifiers thousands
+      // of times. Reject it if those fields alone already exceed the file limit.
+      expandedPropertyBytes +=
+        geometries.length * (utf8Bytes(JSON.stringify(normalized)) + prefix.length);
+      if (expandedPropertyBytes > mapDatasetLimits.maximumBytes)
+        throw new Error('Normalized dataset exceeds 20 MiB. Split it into smaller files.');
+    }
     for (const [part, normalizedGeometry] of geometries.entries()) {
-      const featureId =
-        sourceId.startsWith(`import:${id}:`) && geometries.length === 1
-          ? sourceId
-          : `import:${id}:${encodeURIComponent(sourceId)}:${part}`;
+      const featureId = part === 0 ? normalized.id : prefix + part;
       if (normalizedIds.has(featureId))
         throw new Error('Dataset contains colliding feature identifiers.');
       normalizedIds.add(featureId);
-      const kind =
-        normalizedGeometry.type === 'Point'
-          ? 'poi'
-          : normalizedGeometry.type.includes('Polygon')
-            ? 'land'
-            : properties.kind === 'road'
-              ? 'road'
-              : 'trail';
-      const checkIns = Array.isArray(properties.communityCheckIns)
-        ? properties.communityCheckIns.slice(0, 100).flatMap((value) => {
-            if (value === null || typeof value !== 'object' || Array.isArray(value)) return [];
-            const item = value as Record<string, unknown>;
-            return typeof item.occurredAt === 'string' &&
-              Number.isFinite(Date.parse(item.occurredAt))
-              ? [{ occurredAt: item.occurredAt, comment: text(item.comment, '', 2_000) }]
-              : [];
-          })
-        : [];
       features.push({
         type: 'Feature',
         id: featureId,
         geometry: normalizedGeometry,
-        properties: {
-          id: featureId,
-          kind,
-          name: text(properties.name, text(properties.title, `Feature ${ordinal + 1}`)),
-          sourceId:
-            properties.sourceId === 'private-ioverlander'
-              ? 'private-ioverlander'
-              : 'imported-geojson',
-          unit: text(properties.unit, text(name)),
-          category: text(properties.category, 'other'),
-          sourceCategory: text(properties.sourceCategory, text(properties.category, 'other')),
-          upstreamSourceId: text(properties.upstreamSourceId, text(properties.sourceId)),
-          publicUse: text(
-            properties.publicUse,
-            'Imported reference; verify current access and conditions.',
-          ),
-          sourceUpdated: text(properties.sourceUpdated, 'Not supplied'),
-          ...(properties.navigationAllowed === false ? { navigationAllowed: false } : {}),
-          ...(properties.dataLicense ? { dataLicense: text(properties.dataLicense) } : {}),
-          ...(properties.dataAttribution
-            ? { dataAttribution: text(properties.dataAttribution) }
-            : {}),
-          ...(properties.dataTermsUrl ? { dataTermsUrl: text(properties.dataTermsUrl) } : {}),
-          ...(properties.distributionConditions
-            ? { distributionConditions: text(properties.distributionConditions) }
-            : {}),
-          origin: 'private-catalog',
-          ...normalizeOutdoorVisitorDetails(properties),
-          ...(outdoorSourceUrl(properties.sourceUrl)
-            ? { sourceUrl: outdoorSourceUrl(properties.sourceUrl)! }
-            : {}),
-          communityDescription: text(properties.communityDescription, '', 4_000),
-          communityCheckIns: checkIns,
-          communityCheckInCount:
-            typeof properties.communityCheckInCount === 'number' &&
-            Number.isSafeInteger(properties.communityCheckInCount) &&
-            properties.communityCheckInCount >= checkIns.length
-              ? properties.communityCheckInCount
-              : checkIns.length,
-        },
+        properties: part === 0 ? normalized : { ...normalized, id: featureId },
       });
-      if (features.length > mapDatasetLimits.maximumFeatures)
-        throw new Error('Dataset exceeds 20,000 features after expanding MultiPoint geometry.');
     }
   }
   const collection: OutdoorCollection = { type: 'FeatureCollection', features };
-  if (new TextEncoder().encode(JSON.stringify(collection)).length > mapDatasetLimits.maximumBytes)
+  if (exceedsByteLimit(JSON.stringify(collection), mapDatasetLimits.maximumBytes))
     throw new Error('Normalized dataset exceeds 20 MiB. Split it into smaller files.');
   return {
     id,
@@ -251,14 +281,15 @@ export function serializeMapDatasets(datasets: readonly ImportedMapDataset[]): s
       collection,
     })),
   });
-  if (new TextEncoder().encode(payload).length > mapDatasetLimits.maximumStoreBytes)
+  if (exceedsByteLimit(payload, mapDatasetLimits.maximumStoreBytes))
     throw new Error('Imported datasets exceed the combined 50 MiB storage limit.');
   return payload;
 }
 
 export function restoreMapDatasets(payload: string | null): ImportedMapDataset[] {
   if (payload === null) return [];
-  if (new TextEncoder().encode(payload).length > mapDatasetLimits.maximumStoreBytes)
+  const bytes = utf8Bytes(payload);
+  if (bytes > mapDatasetLimits.maximumStoreBytes)
     throw new Error('Saved datasets exceed the storage limit.');
   const store = object(JSON.parse(payload));
   if (
@@ -279,14 +310,14 @@ export function restoreMapDatasets(payload: string | null): ImportedMapDataset[]
       throw new Error('Invalid saved dataset.');
     ids.add(dataset.id);
     const collection = object(dataset.collection);
-    if (!Array.isArray(collection.features)) throw new Error('Invalid saved dataset features.');
-    collection.features.forEach((value) => {
-      const feature = object(value);
-      if (typeof feature.id !== 'string' || !feature.id.startsWith(`import:${dataset.id}:`))
-        throw new Error('Invalid saved feature identifier.');
-    });
+    // Only a store larger than the per-file limit can contain an oversized collection.
+    if (
+      bytes > mapDatasetLimits.maximumBytes &&
+      exceedsByteLimit(JSON.stringify(collection), mapDatasetLimits.maximumBytes)
+    )
+      throw new Error('Dataset exceeds the 20 MiB import limit.');
     return {
-      ...parseMapDataset(JSON.stringify(collection), dataset.id, dataset.name),
+      ...normalizeMapDataset(collection, dataset.id, dataset.name, true),
       visible: dataset.visible,
     };
   });

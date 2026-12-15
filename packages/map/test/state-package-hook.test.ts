@@ -68,6 +68,26 @@ it('rejects late detail responses after a newer selection or deselection', async
   expect(service.detail).toBeNull();
 });
 
+it('ignores a late failure after a different place loads', async () => {
+  await mount();
+  const pending = Promise.withResolvers<string>();
+  native.statePackageDetail
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce(
+      JSON.stringify({ summary: { id: 'current' }, geometry: null, geometryLimited: false }),
+    );
+  const old = service.select('old');
+  await act(async () => {
+    await service.select('current');
+  });
+  await act(async () => {
+    pending.reject(new Error('Old failure'));
+    await old;
+  });
+  expect(service.status).not.toContain('Old failure');
+  expect(service.detail?.summary.id).toBe('current');
+});
+
 it('keeps installed state metadata when an update fails and does not call manual import storage', async () => {
   await mount();
   native.pickStatePackage.mockRejectedValueOnce(new Error('Not enough free space'));

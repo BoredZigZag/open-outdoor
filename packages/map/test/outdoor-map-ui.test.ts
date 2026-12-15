@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { act, create } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { OutdoorMapAdapter, type OutdoorFeatureSummary } from '../src';
+import { OutdoorMapAdapter, parseMapDataset, type OutdoorFeatureSummary } from '../src';
 import { palettes } from '@open-outdoor/shared';
 
 const mocks = vi.hoisted(() => ({
@@ -90,6 +90,7 @@ vi.mock(
 );
 vi.mock('../../../apps/mobile/node_modules/react-native', () => ({
   View: 'view',
+  Image: 'image',
   ScrollView: 'scroll',
   TextInput: 'input',
   Pressable: 'pressable',
@@ -107,6 +108,7 @@ vi.mock('../../../apps/mobile/ProductComponents', () => ({
   ProductDisclosure: 'disclosure',
   ProductRow: 'row',
   ProductIconButton: 'icon-button',
+  ProductIcon: 'icon',
   OriginBadge: 'badge',
   usePalette: () => ({ ...palettes.light, route: mocks.routeColor }),
 }));
@@ -197,6 +199,129 @@ async function selectPoint() {
     places().props.onPress({ nativeEvent: { features: [{ properties: { id: point.id } }] } }),
   );
 }
+it('does not show No matches during a pending or failed state search', async () => {
+  const retrySearch = vi.fn();
+  props = {
+    ...props,
+    section: 'search',
+    query: 'missing',
+    statePackages: { ...props.statePackages, searching: true, retrySearch },
+  };
+  await mount();
+  expect(JSON.stringify(root.toJSON())).toContain('Searching installed maps');
+  expect(JSON.stringify(root.toJSON())).not.toContain('No matches');
+  props = {
+    ...props,
+    statePackages: { ...props.statePackages, searching: false, searchFailed: true },
+  };
+  await act(async () => root.update(createElement(OutdoorMap, props)));
+  expect(JSON.stringify(root.toJSON())).not.toContain('No matches');
+  await act(async () =>
+    root.root
+      .findAllByType('button')
+      .find((b) => b.props.label === 'Retry search')!
+      .props.onPress(),
+  );
+  expect(retrySearch).toHaveBeenCalledOnce();
+  props = { ...props, statePackages: { ...props.statePackages, searchFailed: false } };
+  await act(async () => root.update(createElement(OutdoorMap, props)));
+  expect(JSON.stringify(root.toJSON())).toContain('No matches');
+});
+
+it('renders imported points once, keeps their local details, and drops hidden selections', async () => {
+  const imported = parseMapDataset(
+    JSON.stringify({
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [-72, 41] },
+          properties: {
+            name: 'Private site',
+            category: 'water',
+            unit: 'Private park',
+            navigationAllowed: false,
+          },
+        },
+        {
+          type: 'Feature',
+          geometry: {
+            type: 'LineString',
+            coordinates: [
+              [-72, 41],
+              [-71, 41],
+            ],
+          },
+          properties: { name: 'Private trail' },
+        },
+      ],
+    }),
+    'a'.repeat(64),
+    'test.json',
+  );
+  props = { ...props, imports: { ...props.imports, datasets: [imported] } };
+  await mount();
+  const source = (id: string) =>
+    root.root.findAllByType('source').find((node) => node.props.id === id)!.props.data.features;
+  const [site, path] = imported.index.features;
+  expect(source('imported-datasets').map((f: { id: string }) => f.id)).toEqual([path!.id]);
+  expect(places().props.data.features[1].properties).toEqual({
+    id: site!.id,
+    name: 'Private site',
+    ioverlanderCategory: 'water',
+    placeIcon: '≈',
+  });
+  await act(async () =>
+    places().props.onPress({ nativeEvent: { features: [{ properties: { id: site!.id } }] } }),
+  );
+  expect(props.statePackages.select).not.toHaveBeenCalled();
+  expect(props.statePackages.clearSelection).toHaveBeenCalled();
+  expect(
+    root.root.findAllByType('button').find((node) => node.props.label === 'Directions')!.props
+      .disabled,
+  ).toBe(true);
+  expect(source('precise-place-selection')).toMatchObject([
+    { geometry: { coordinates: [-72, 41] }, properties: { imported: true, highlighted: true } },
+  ]);
+  props = { ...props, placeFilter: 'campsite' };
+  await act(async () => root.update(createElement(OutdoorMap, props)));
+  expect(source('precise-place-selection')[0].properties).toEqual({
+    imported: true,
+    highlighted: false,
+  });
+  props = { ...props, imports: { ...props.imports, datasets: [{ ...imported, visible: false }] } };
+  await act(async () => root.update(createElement(OutdoorMap, props)));
+  expect(adapter.getSnapshot().selectedFeatureId).toBeNull();
+  expect(source('imported-datasets')).toHaveLength(0);
+  expect(source('precise-place-selection')).toHaveLength(0);
+  expect(props.statePackages.select).not.toHaveBeenCalled();
+});
+
+it('keeps local marker objects stable across viewport changes and prefers precise replacements', async () => {
+  await mount();
+  const local = places().props.data.features[0];
+  const precise = { ...point, id: 'other', properties: { ...point.properties, id: 'other' } };
+  const detail = {
+    summary: precise,
+    geometry: { type: 'Point' as const, coordinates: [-74, 42] },
+    geometryLimited: false,
+  };
+  props = { ...props, statePackages: { ...props.statePackages, detail } };
+  await act(async () => root.update(createElement(OutdoorMap, props)));
+  expect(places().props.data.features[0]).toBe(local);
+  expect(places().props.data.features).toHaveLength(2);
+  props = {
+    ...props,
+    statePackages: {
+      ...props.statePackages,
+      detail: { ...detail, summary: { ...point, bounds: [-73, 41, -73, 41] } },
+    },
+  };
+  await act(async () => root.update(createElement(OutdoorMap, props)));
+  expect(places().props.data.features).toHaveLength(1);
+  expect(places().props.data.features[0].geometry.coordinates).toEqual([-73, 41]);
+});
+
 it('ignores an old map query after a different place is selected', async () => {
   let release!: (value: unknown[]) => void;
   mocks.query.mockImplementationOnce(
@@ -521,4 +646,61 @@ it('keeps floating controls and attribution below the status area and a growing 
       .findAllByType('view')
       .some((node) => node.props.style?.top === 245 && node.props.style?.right === 16),
   ).toBe(true);
+});
+
+it('keeps restricted campsite directions disabled and bookmarks the same indexed feature as My note', async () => {
+  const camp: OutdoorFeatureSummary = {
+    ...point,
+    id: 'indexed-camp',
+    properties: {
+      ...point.properties,
+      category: 'CAMPGROUND',
+      navigationAllowed: false,
+      publicUse: 'Closed for restoration',
+      amenities: ['Picnic tables', 'Parking'],
+      name: 'Spruce Camp',
+    },
+  };
+  const save = vi.fn(
+    async (
+      id: string,
+      change: (prior: null) => import('@open-outdoor/storage').PlaceJournalEntry,
+    ) => change(null),
+  );
+  props = { ...props, placeJournal: { get: () => null, save, subscribe: () => () => {} } };
+  mocks.query.mockResolvedValueOnce([{ properties: { id: camp.id, kind: 'poi' } }]);
+  vi.mocked(props.statePackages.select).mockResolvedValueOnce(camp);
+  await mount();
+  await act(async () =>
+    root.root.findByType('native-map').props.onPress({ nativeEvent: { point: [1, 1] } }),
+  );
+  const directions = () =>
+    root.root.findAllByType('button').filter((b) => b.props.label === 'Directions');
+  expect(directions()).toHaveLength(1);
+  expect(directions()[0]!.props.disabled).toBe(true);
+  await act(async () =>
+    root.root
+      .findAllByType('button')
+      .find((b) => b.props.label === 'Details')!
+      .props.onPress(),
+  );
+  expect(directions()).toHaveLength(2);
+  expect(directions().every((b) => b.props.disabled)).toBe(true);
+  const content = JSON.stringify(root.toJSON());
+  expect(content).toContain('Closed for restoration');
+  expect(content).toContain('Picnic tables');
+  expect(content).not.toContain('Verified allowed');
+  await act(async () =>
+    root.root
+      .findByType('sheet')
+      .findAllByType('icon-button')
+      .find((b) => b.props.label === 'Bookmark place')!
+      .props.onPress(),
+  );
+  expect(save).toHaveBeenCalledWith(camp.id, expect.any(Function));
+  expect(await save.mock.results[0]?.value).toMatchObject({
+    featureId: camp.id,
+    bookmarked: true,
+    note: '',
+  });
 });

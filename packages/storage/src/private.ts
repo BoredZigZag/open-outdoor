@@ -103,6 +103,8 @@ export interface PlaceJournalEntry {
   readonly featureName: string;
   readonly note: string;
   readonly checkIns: readonly PlaceCheckIn[];
+  /** Optional so existing journals remain readable without migration. */
+  readonly bookmarked?: boolean;
   readonly updatedAt: string;
 }
 
@@ -192,10 +194,16 @@ export function migratePrivateSnapshot(snapshot: PrivateDatabaseSnapshot): Priva
   return {
     ...migrated,
     schemaVersion: PRIVATE_SCHEMA_VERSION,
-    activities: migrated.activities.map((activity) => ({
-      ...activity,
-      samples: activity.samples.map((sample) => ({ ...sample, segment: sample.segment ?? 1 })),
-    })),
+    activities: migrated.activities.map((activity) => {
+      const samples = activity.samples.map((sample) => ({
+        ...sample,
+        segment: sample.segment ?? 1,
+      }));
+      // Enforce the ordering used by subsequent append-only checkpoints, including restored data.
+      if (samples.some((sample, i) => i > 0 && sample.sequence < samples[i - 1]!.sequence))
+        samples.sort((a, b) => a.sequence - b.sequence);
+      return { ...activity, samples };
+    }),
     revisions: migrated.revisions ?? [],
     importExportHistory: migrated.importExportHistory ?? [],
     settings: migrated.settings ?? [],
@@ -232,10 +240,17 @@ export class InMemoryPrivateRepository {
     return cloneSnapshot(this.data);
   }
 
+  /** Pin the recording now, but include any journal write ahead of it in the storage queue.
+   * Repository updates replace records, so this never exposes mutable data to the writer. */
+  captureRecordingSnapshot(): () => string {
+    const snapshot = this.data;
+    return () => JSON.stringify({ ...snapshot, placeJournal: this.data.placeJournal });
+  }
+
   transaction(operation: (draft: PrivateDatabaseSnapshot) => PrivateDatabaseSnapshot): void {
-    const before = this.exportSnapshot();
+    const before = this.data;
     try {
-      this.data = migratePrivateSnapshot(operation(before));
+      this.data = migratePrivateSnapshot(operation(this.exportSnapshot()));
     } catch (error) {
       this.data = before;
       throw error;
@@ -248,19 +263,25 @@ export class InMemoryPrivateRepository {
       throw new PrivateStorageError('VALIDATION_FAILED', 'new activity timestamps are invalid');
     }
     const created: RecordedActivity = { ...activity, samples: [], qualityFlags: [] };
-    this.transaction((draft) => {
-      if (draft.activities.some(({ id }) => id === created.id)) {
-        throw new PrivateStorageError('DUPLICATE_CONFLICT', 'activity id already exists');
-      }
-      return { ...draft, activities: [...draft.activities, created] };
-    });
+    if (this.data.activities.some(({ id }) => id === created.id)) {
+      throw new PrivateStorageError('DUPLICATE_CONFLICT', 'activity id already exists');
+    }
+    this.data = { ...this.data, activities: [...this.data.activities, structuredClone(created)] };
     return structuredClone(created);
   }
 
   appendSamples(activityId: string, samples: readonly ImmutableActivitySample[]): RecordedActivity {
+    this.appendSampleBatch(activityId, samples);
+    return this.activityFor(activityId)!;
+  }
+
+  /** The live recorder only needs to know whether the entire batch was accepted. */
+  appendSampleBatch(activityId: string, samples: readonly ImmutableActivitySample[]): void {
     const activity = this.data.activities.find(({ id }) => id === activityId);
     if (!activity) throw new PrivateStorageError('ACTIVITY_NOT_FOUND', 'activity does not exist');
-    const existing = new Map(activity.samples.map((sample) => [sample.sequence, sample]));
+    if (!samples.length) return;
+    let previous = activity.samples.at(-1)?.sequence ?? 0;
+    let ordered = true;
     for (const sample of samples) {
       if (
         sample.activityId !== activityId ||
@@ -273,26 +294,41 @@ export class InMemoryPrivateRepository {
         throw new PrivateStorageError('VALIDATION_FAILED', 'activity sample is invalid');
       }
       assertCoordinate(sample.coordinate);
-      const prior = existing.get(sample.sequence);
-      if (prior && !samplesEqual(prior, sample)) {
-        throw new PrivateStorageError(
-          'IMMUTABLE_SAMPLE',
-          `sequence ${sample.sequence} cannot be rewritten`,
-        );
-      }
-      existing.set(sample.sequence, structuredClone(sample));
+      if (sample.sequence <= previous) ordered = false;
+      previous = sample.sequence;
     }
-    const updated: RecordedActivity = {
-      ...activity,
-      samples: [...existing.values()].sort((left, right) => left.sequence - right.sequence),
-    };
-    this.transaction((draft) => ({
-      ...draft,
-      activities: draft.activities.map((candidate) =>
-        candidate.id === activityId ? updated : candidate,
+    // Normal native delivery only needs a shallow copy of the previous sample references.
+    // Rebuild the sequence index only for overlapping or out-of-order delivery.
+    const incoming = structuredClone(samples).map((sample) =>
+      sample.segment == null ? { ...sample, segment: 1 } : sample,
+    );
+    let merged: readonly ImmutableActivitySample[];
+    if (ordered) {
+      merged = activity.samples.concat(incoming);
+    } else {
+      const existing = new Map(activity.samples.map((sample) => [sample.sequence, sample]));
+      for (const sample of incoming) {
+        const prior = existing.get(sample.sequence);
+        if (prior && !samplesEqual(prior, sample)) {
+          throw new PrivateStorageError(
+            'IMMUTABLE_SAMPLE',
+            `sequence ${sample.sequence} cannot be rewritten`,
+          );
+        }
+        existing.set(sample.sequence, sample);
+      }
+      merged = [...existing.values()].sort((left, right) => left.sequence - right.sequence);
+    }
+    this.replaceActivity({ ...activity, samples: merged });
+  }
+
+  private replaceActivity(updated: RecordedActivity): void {
+    this.data = {
+      ...this.data,
+      activities: this.data.activities.map((candidate) =>
+        candidate.id === updated.id ? updated : candidate,
       ),
-    }));
-    return structuredClone(updated);
+    };
   }
 
   updateActivityLifecycle(
@@ -307,17 +343,40 @@ export class InMemoryPrivateRepository {
       throw new PrivateStorageError('VALIDATION_FAILED', 'finish timestamp is invalid');
     }
     const updated = { ...activity, lifecycle, finishedAt, qualityFlags: [...qualityFlags] };
-    this.transaction((draft) => ({
-      ...draft,
-      activities: draft.activities.map((candidate) =>
-        candidate.id === activityId ? updated : candidate,
-      ),
-    }));
+    this.replaceActivity(updated);
     return structuredClone(updated);
   }
 
   listActivities(): readonly RecordedActivity[] {
     return structuredClone(this.data.activities);
+  }
+
+  /** List cards only need metadata. Leave GPS samples and profiles in the repository. */
+  listFinishedHikes() {
+    return this.data.activities
+      .filter(({ lifecycle }) => lifecycle === 'finished')
+      .map(({ id, name, startedAt }) => ({ id, name, startedAt }))
+      .sort((left, right) => Date.parse(right.startedAt) - Date.parse(left.startedAt));
+  }
+
+  activityFor(id: string): RecordedActivity | undefined {
+    return structuredClone(this.data.activities.find((activity) => activity.id === id));
+  }
+
+  plannedFeatureFor(activityId: string): string | undefined {
+    return (
+      this.data.associations.find(({ id }) => id === `hike-plan-${activityId}`)?.catalogTrailId ??
+      undefined
+    );
+  }
+
+  latestRevisionFor(activityId: string): DerivedRevisionRecord | undefined {
+    let latest: DerivedRevisionRecord | undefined;
+    for (const revision of this.data.revisions) {
+      if (revision.activityId === activityId && (!latest || revision.revision > latest.revision))
+        latest = revision;
+    }
+    return structuredClone(latest);
   }
 
   saveUserTrail(trail: UserTrail): UserTrail {
@@ -355,13 +414,13 @@ export class InMemoryPrivateRepository {
         'unresolved association must remain in review',
       );
     }
-    this.transaction((draft) => ({
-      ...draft,
+    this.data = {
+      ...this.data,
       associations: [
-        ...draft.associations.filter(({ id }) => id !== association.id),
+        ...this.data.associations.filter(({ id }) => id !== association.id),
         structuredClone(association),
       ],
-    }));
+    };
     return structuredClone(association);
   }
 
@@ -386,11 +445,11 @@ export class InMemoryPrivateRepository {
     ) {
       throw new PrivateStorageError('DUPLICATE_CONFLICT', 'derived revision already exists');
     }
-    this.transaction((draft) => ({ ...draft, revisions: [...draft.revisions, revision] }));
+    this.data = { ...this.data, revisions: [...this.data.revisions, structuredClone(revision)] };
     return structuredClone(revision);
   }
 
-  savePlaceJournal(entry: PlaceJournalEntry): PlaceJournalEntry {
+  private preparePlaceJournal(entry: PlaceJournalEntry) {
     requireId(entry.featureId, 'journal feature id');
     if (
       typeof entry.featureName !== 'string' ||
@@ -399,6 +458,7 @@ export class InMemoryPrivateRepository {
       typeof entry.note !== 'string' ||
       entry.note.length > 5_000 ||
       !validUtcInstant(entry.updatedAt) ||
+      (entry.bookmarked !== undefined && typeof entry.bookmarked !== 'boolean') ||
       !Array.isArray(entry.checkIns) ||
       entry.checkIns.length > 10_000
     ) {
@@ -420,13 +480,22 @@ export class InMemoryPrivateRepository {
         right.occurredAt.localeCompare(left.occurredAt),
       ),
     });
-    this.transaction((draft) => ({
-      ...draft,
-      placeJournal: [
-        ...draft.placeJournal.filter(({ featureId }) => featureId !== saved.featureId),
-        saved,
-      ],
-    }));
+    const placeJournal = this.data.placeJournal.filter(
+      ({ featureId }) => featureId !== saved.featureId,
+    );
+    if (saved.bookmarked || saved.note || saved.checkIns.length) placeJournal.push(saved);
+    return { saved, placeJournal };
+  }
+
+  /** Stage a protected write without copying every recorded sample or publishing the edit. */
+  serializePlaceJournalUpdate(entry: PlaceJournalEntry): string {
+    const { placeJournal } = this.preparePlaceJournal(entry);
+    return JSON.stringify({ ...this.data, placeJournal });
+  }
+
+  savePlaceJournal(entry: PlaceJournalEntry): PlaceJournalEntry {
+    const { saved, placeJournal } = this.preparePlaceJournal(entry);
+    this.data = { ...this.data, placeJournal };
     return structuredClone(saved);
   }
 
@@ -443,8 +512,11 @@ export class InMemoryPrivateRepository {
 export type PrivateRepository = Pick<
   InMemoryPrivateRepository,
   | 'exportSnapshot'
+  | 'captureRecordingSnapshot'
   | 'createActivity'
   | 'appendSamples'
+  | 'appendSampleBatch'
+  | 'activityFor'
   | 'updateActivityLifecycle'
   | 'listActivities'
   | 'saveUserTrail'

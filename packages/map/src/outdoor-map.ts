@@ -3,7 +3,7 @@ import {
   ioverlanderCategoryDefinition,
   ioverlanderCategoryDefinitions,
   ioverlanderCategoryIds,
-  normalizeIoverlanderCategory,
+  isIoverlanderCategory,
   type Coordinate,
   type IoverlanderCategory,
 } from '@open-outdoor/shared';
@@ -121,7 +121,7 @@ export function outdoorDirectionsUrl(
 }
 
 export const outdoorPlaceFilters = ['all', ...ioverlanderCategoryIds] as const;
-export type OutdoorPlaceFilter = 'all' | IoverlanderCategory;
+export type OutdoorPlaceFilter = (typeof outdoorPlaceFilters)[number];
 export const outdoorMarkerDensities = ['automatic', 'fewer', 'more'] as const;
 export type OutdoorMarkerDensity = (typeof outdoorMarkerDensities)[number];
 
@@ -155,11 +155,10 @@ function includesCategory(values: readonly string[], value: string): boolean {
 }
 
 export function outdoorIoverlanderCategory(category: string): IoverlanderCategory {
-  const sourceCategory = category.normalize('NFC').trim().toLocaleLowerCase('en-US');
-  if (ioverlanderCategoryIds.includes(sourceCategory as IoverlanderCategory)) {
-    return normalizeIoverlanderCategory(sourceCategory);
-  }
-  const decCategory = category.normalize('NFC').trim().toLocaleUpperCase('en-US');
+  const trimmed = category.normalize('NFC').trim();
+  const sourceCategory = trimmed.toLocaleLowerCase('en-US');
+  if (isIoverlanderCategory(sourceCategory)) return sourceCategory;
+  const decCategory = trimmed.toLocaleUpperCase('en-US');
   if (includesCategory(decCampingCategories, decCategory)) return 'campsite';
   if (includesCategory(parkingCategories, decCategory)) return 'shorterm_parking';
   if (includesCategory(touristAttractionCategories, decCategory)) return 'tourist_attraction';
@@ -170,14 +169,22 @@ export function outdoorPlaceIcon(category: IoverlanderCategory): string {
   return ioverlanderCategoryDefinition(category).icon;
 }
 
-function matchesPlaceFilter(category: IoverlanderCategory, filter: OutdoorPlaceFilter): boolean {
-  return filter === 'all' || category === filter;
+/** Keep imported category strings local to one render or search. */
+function categoryResolver() {
+  const categories = new Map<string, IoverlanderCategory>();
+  return (raw: string) => {
+    let category = categories.get(raw);
+    if (category === undefined) {
+      category = outdoorIoverlanderCategory(raw);
+      categories.set(raw, category);
+    }
+    return category;
+  };
 }
 
 export interface OutdoorPlaceFeature extends Omit<OutdoorFeature, 'properties' | 'geometry'> {
-  properties: OutdoorFeatureProperties & {
+  properties: Pick<OutdoorFeatureProperties, 'id' | 'name'> & {
     ioverlanderCategory: IoverlanderCategory;
-    categoryLabel: string;
     placeIcon: string;
   };
   geometry: { type: 'Point'; coordinates: number[] };
@@ -193,42 +200,29 @@ export function createOutdoorPlaceCollection(
   index: OutdoorFeatureIndex,
   filter: OutdoorPlaceFilter = 'all',
 ): OutdoorPlaceCollection {
-  return {
-    type: 'FeatureCollection',
-    features: index.features.flatMap((feature) => {
-      if (feature.properties.kind !== 'poi') return [];
-      const category = outdoorIoverlanderCategory(feature.properties.category);
-      if (!matchesPlaceFilter(category, filter)) return [];
-      const definition = ioverlanderCategoryDefinition(category);
-      const {
-        description: _description,
-        directionsInfo: _directionsInfo,
-        amenities: _amenities,
-        openingHours: _openingHours,
-        fees: _fees,
-        communityDescription: _communityDescription,
-        communityCheckIns: _communityCheckIns,
-        communityCheckInCount: _communityCheckInCount,
-        ...renderProperties
-      } = feature.properties;
-      return [
-        {
-          type: 'Feature' as const,
-          id: feature.id,
-          properties: {
-            ...renderProperties,
-            ioverlanderCategory: category,
-            categoryLabel: definition.label,
-            placeIcon: definition.icon,
-          },
-          geometry: {
-            type: 'Point' as const,
-            coordinates: [feature.bounds[0], feature.bounds[1]],
-          },
-        },
-      ];
-    }),
-  };
+  const resolveCategory = categoryResolver();
+  const features: OutdoorPlaceFeature[] = [];
+  for (const feature of index.features) {
+    if (feature.properties.kind !== 'poi') continue;
+    const category = resolveCategory(feature.properties.category);
+    if (filter !== 'all' && category !== filter) continue;
+    // Details stay in the local index. Only bridge fields used for rendering and picking.
+    features.push({
+      type: 'Feature',
+      id: feature.id,
+      properties: {
+        id: feature.id,
+        name: feature.properties.name,
+        ioverlanderCategory: category,
+        placeIcon: outdoorPlaceIcon(category),
+      },
+      geometry: {
+        type: 'Point',
+        coordinates: [feature.bounds[0], feature.bounds[1]],
+      },
+    });
+  }
+  return { type: 'FeatureCollection', features };
 }
 
 export const outdoorMarkerDensityConfig = {
@@ -284,7 +278,7 @@ export function createOutdoorPlaceLayerStyles(density: OutdoorMarkerDensity = 'a
       minzoom: config.minimumZoom,
       filter: ['has', 'point_count'],
       paint: {
-        'circle-color': '#cf5726',
+        'circle-color': '#13543e',
         'circle-radius': ['step', ['get', 'point_count'], 17, 10, 21, 50, 27, 200, 33],
         'circle-stroke-color': '#ffffff',
         'circle-stroke-width': 3,
@@ -310,7 +304,7 @@ export function createOutdoorPlaceLayerStyles(density: OutdoorMarkerDensity = 'a
       filter: ['!', ['has', 'point_count']],
       paint: {
         'circle-color': categoryColor,
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], individualMinZoom, 9, 17, 13],
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], individualMinZoom, 11, 17, 15],
         'circle-stroke-color': '#ffffff',
         'circle-stroke-width': 2,
       },
@@ -347,14 +341,17 @@ export function createOutdoorPlaceLayerStyles(density: OutdoorMarkerDensity = 'a
         'text-font': ['Open Outdoor Noto Sans'],
       },
       paint: {
-        'text-color': '#182e36',
+        'text-color': '#143b2d',
         'text-halo-color': '#ffffff',
         'text-halo-width': 1.5,
       },
     },
   ] as const;
 }
-export function geometryPositions(value: unknown): Coordinate[] {
+function visitPositions(
+  value: unknown,
+  visit: (longitude: number, latitude: number) => void,
+): void {
   if (!Array.isArray(value)) throw new Error('Invalid geometry');
   if (typeof value[0] === 'number') {
     if (
@@ -365,23 +362,29 @@ export function geometryPositions(value: unknown): Coordinate[] {
       Math.abs(value[1]) > 90
     )
       throw new Error('Invalid EPSG:4326 coordinate');
-    return [[value[0], value[1]]];
+    visit(value[0], value[1]);
+    return;
   }
-  return value.flatMap(geometryPositions);
+  for (const child of value) visitPositions(child, visit);
+}
+
+export function geometryPositions(value: unknown): Coordinate[] {
+  const points: Coordinate[] = [];
+  visitPositions(value, (x, y) => points.push([x, y]));
+  return points;
 }
 export function featureBounds(feature: OutdoorFeature): [number, number, number, number] {
-  const points = geometryPositions(feature.geometry.coordinates);
-  if (!points.length) throw new Error('Empty geometry');
-  let west = 180,
-    south = 90,
-    east = -180,
-    north = -90;
-  for (const [x, y] of points) {
+  let west = Infinity,
+    south = Infinity,
+    east = -Infinity,
+    north = -Infinity;
+  visitPositions(feature.geometry.coordinates, (x, y) => {
     west = Math.min(west, x);
     south = Math.min(south, y);
     east = Math.max(east, x);
     north = Math.max(north, y);
-  }
+  });
+  if (west === Infinity) throw new Error('Empty geometry');
   return [west, south, east, north];
 }
 export function searchOutdoorFeatures(
@@ -389,15 +392,7 @@ export function searchOutdoorFeatures(
   query: string,
   limit = 30,
 ): OutdoorFeature[] {
-  const term = query.trim().toLocaleLowerCase();
-  if (!term) return [];
-  return collection.features
-    .filter(
-      (f) =>
-        f.properties.kind !== 'boundary' &&
-        `${f.properties.name} ${f.properties.unit}`.toLocaleLowerCase().includes(term),
-    )
-    .slice(0, Math.min(50, Math.max(0, limit)));
+  return searchFeatures(collection.features, query, limit, 'all');
 }
 export function searchOutdoorFeatureIndex(
   index: OutdoorFeatureIndex,
@@ -405,20 +400,29 @@ export function searchOutdoorFeatureIndex(
   limit = 30,
   filter: OutdoorPlaceFilter = 'all',
 ): OutdoorFeatureSummary[] {
+  return searchFeatures(index.features, query, limit, filter);
+}
+
+function searchFeatures<T extends OutdoorFeature | OutdoorFeatureSummary>(
+  features: readonly T[],
+  query: string,
+  limit: number,
+  filter: OutdoorPlaceFilter,
+): T[] {
   const term = query.trim().toLocaleLowerCase();
-  if (!term) return [];
-  return index.features
-    .filter(
-      (feature) =>
-        feature.properties.kind !== 'boundary' &&
-        (filter === 'all' ||
-          (feature.properties.kind === 'poi' &&
-            matchesPlaceFilter(outdoorIoverlanderCategory(feature.properties.category), filter))) &&
-        (feature.properties.name + ' ' + feature.properties.unit)
-          .toLocaleLowerCase()
-          .includes(term),
-    )
-    .slice(0, Math.min(50, Math.max(0, limit)));
+  const maximum = Math.min(50, Math.floor(limit));
+  if (!term || !(maximum > 0)) return [];
+  const matches: T[] = [];
+  const resolveCategory = filter === 'all' ? null : categoryResolver();
+  for (const feature of features) {
+    const { kind, category, name, unit } = feature.properties;
+    if (kind === 'boundary' || (filter !== 'all' && kind !== 'poi')) continue;
+    if (!`${name} ${unit}`.toLocaleLowerCase().includes(term)) continue;
+    if (resolveCategory && resolveCategory(category) !== filter) continue;
+    matches.push(feature);
+    if (matches.length === maximum) break;
+  }
+  return matches;
 }
 export interface OutdoorMapSnapshot {
   camera: MapCamera;
@@ -522,9 +526,10 @@ export function segmentedTrack(
   }[];
 } {
   const segments: number[][][] = [];
+  const gaps = new Set(breaks);
   let current: number[][] = [];
   coordinates.forEach((point, index) => {
-    if (breaks.includes(index)) {
+    if (gaps.has(index)) {
       if (current.length > 1) segments.push(current);
       current = [];
     }
@@ -546,7 +551,7 @@ export const outdoorLayerStyles = [
     id: 'state-fill',
     type: 'fill',
     filter: ['==', ['get', 'kind'], 'boundary'],
-    paint: { 'fill-color': '#e9e9dd', 'fill-opacity': 1 },
+    paint: { 'fill-color': '#faf8ef', 'fill-opacity': 1 },
   },
   {
     id: 'state-outline',
@@ -558,13 +563,13 @@ export const outdoorLayerStyles = [
     id: 'dec-land',
     type: 'fill',
     filter: ['==', ['get', 'kind'], 'land'],
-    paint: { 'fill-color': '#87b88b', 'fill-opacity': 0.62 },
+    paint: { 'fill-color': '#92bd92', 'fill-opacity': 0.62 },
   },
   {
     id: 'dec-land-outline',
     type: 'line',
     filter: ['==', ['get', 'kind'], 'land'],
-    paint: { 'line-color': '#37683f', 'line-width': 0.6 },
+    paint: { 'line-color': '#13543e', 'line-width': 1, 'line-dasharray': [5, 2] },
   },
   {
     id: 'dec-road',

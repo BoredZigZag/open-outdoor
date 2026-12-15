@@ -28,6 +28,56 @@ function fixture() {
   };
 }
 describe('WP-503 recorder I/O hardening', () => {
+  it.each([{ sessionId: 'previous-session' }, { mode: 'endurance' as const }])(
+    'rejects a batch from another session or mode without advancing the checkpoint (%j)',
+    async (mismatch) => {
+      const { recorder, tracker, repository, commit } = fixture();
+      await recorder.start('balanced');
+      const ack = vi.spyOn(tracker, 'acknowledge');
+      tracker.inject({ ...batch, ...mismatch });
+      await expect(recorder.synchronize()).rejects.toThrow(/session|mode/);
+      expect(ack).not.toHaveBeenCalled();
+      expect(commit).toHaveBeenCalledTimes(1);
+      expect(repository.listActivities()[0]?.samples).toEqual([]);
+      expect(recorder.stateMachine.committedObservations).toEqual([]);
+    },
+  );
+
+  it('never acknowledges samples rejected by the repository and can retry the batch', async () => {
+    const { recorder, tracker, repository } = fixture();
+    await recorder.start('balanced');
+    const ack = vi.spyOn(tracker, 'acknowledge');
+    tracker.inject(batch);
+    vi.spyOn(repository, 'appendSampleBatch').mockImplementationOnce(() => {
+      throw new Error('append failed');
+    });
+    await expect(recorder.synchronize()).rejects.toThrow('append failed');
+    expect(recorder.stateMachine.state).toMatchObject({ highestCommittedSequence: 0 });
+    expect(ack).not.toHaveBeenCalled();
+    await expect(recorder.synchronize()).resolves.toBe(1);
+    expect(repository.listActivities()[0]?.samples).toHaveLength(1);
+    expect(ack).toHaveBeenCalledExactlyOnceWith(1);
+  });
+
+  it('persists the contiguous prefix and waits for missing observations before advancing', async () => {
+    const { recorder, tracker, repository } = fixture();
+    await recorder.start('balanced');
+    const ack = vi.spyOn(tracker, 'acknowledge');
+    const next = (sequence: number) => ({
+      ...batch,
+      firstSequence: sequence,
+      observations: [{ ...batch.observations[0]!, sequence }],
+    });
+    tracker.inject(batch);
+    tracker.inject(next(3));
+    await expect(recorder.synchronize()).resolves.toBe(1);
+    expect(ack).toHaveBeenCalledExactlyOnceWith(1);
+    tracker.inject(next(2));
+    await expect(recorder.synchronize()).resolves.toBe(3);
+    expect(repository.listActivities()[0]?.samples.map((point) => point.sequence)).toEqual([
+      1, 2, 3,
+    ]);
+  });
   it('pauses native sensors when the initial durable snapshot fails', async () => {
     const { recorder, tracker, commit } = fixture();
     const pause = vi.spyOn(tracker, 'pause');
@@ -57,16 +107,41 @@ describe('WP-503 recorder I/O hardening', () => {
     await recorder.resume();
     expect(recorder.stateMachine.state.kind).toBe('recording');
   });
+  it('uses the same pause state for committed, stored and finalized samples', async () => {
+    const { recorder, tracker, repository } = fixture();
+    await recorder.start('balanced');
+    await recorder.pause();
+    tracker.inject({
+      ...batch,
+      observations: [
+        batch.observations[0]!,
+        {
+          ...batch.observations[0]!,
+          sequence: 2,
+          recordedAt: '2026-09-10T10:00:02.000Z',
+          coordinate: [0.001, 0],
+          paused: false,
+        },
+      ],
+    });
+    await recorder.synchronize();
+    expect(recorder.stateMachine.committedObservations.map((p) => p.paused)).toEqual([true, false]);
+    expect(repository.listActivities()[0]?.samples.map((p) => p.paused)).toEqual([true, false]);
+    expect((await recorder.finish()).distanceM).toBe(0);
+  });
   it('stops sensors before a failed drain and retries without a second native stop', async () => {
     const { recorder, tracker, commit, repository } = fixture();
     await recorder.start('balanced');
     tracker.inject(batch);
     const stop = vi.spyOn(tracker, 'finish');
     commit.mockRejectedValueOnce(new Error('disk unavailable'));
-    await expect(recorder.finish()).rejects.toThrow('disk unavailable');
+    const stoppedAt = '2026-09-10T10:12:00.000Z';
+    await expect(recorder.finish(stoppedAt)).rejects.toThrow('disk unavailable');
+    expect(recorder.finishPending).toBe(true);
     expect(stop).toHaveBeenCalledOnce();
     expect(recorder.stateMachine.state.kind).toBe('paused');
-    await recorder.finish();
+    const saved = await recorder.finish('2026-09-10T10:14:00.000Z');
+    expect(saved.activity.finishedAt).toBe(stoppedAt);
     expect(stop).toHaveBeenCalledOnce();
     expect(repository.exportSnapshot().activities[0]?.samples).toHaveLength(1);
     expect(repository.exportSnapshot().activities[0]?.samples[0]?.paused).toBe(false);
@@ -77,8 +152,10 @@ describe('WP-503 recorder I/O hardening', () => {
     const stop = vi.spyOn(tracker, 'finish');
     commit.mockRejectedValueOnce(new Error('final write unavailable'));
     await expect(recorder.finish()).rejects.toThrow('final write unavailable');
+    expect(recorder.finishPending).toBe(true);
     await expect(recorder.start('balanced')).rejects.toThrow(/current recording/);
     const result = await recorder.finish();
+    expect(recorder.finishPending).toBe(false);
     expect(result.activity.lifecycle).toBe('finished');
     expect(stop).toHaveBeenCalledOnce();
     expect(repository.exportSnapshot().revisions).toHaveLength(1);
@@ -146,6 +223,22 @@ describe('WP-503 recorder I/O hardening', () => {
     release();
     await Promise.all([sync, paused]);
     expect(recorder.stateMachine.state.kind).toBe('paused');
+  });
+  it('suspends recovered sensors on a failed replay and retains samples for resume', async () => {
+    const { recorder, tracker, commit, repository } = fixture();
+    await recorder.start('balanced');
+    tracker.inject(batch);
+    const restored = new RecorderCoordinator(tracker, repository, { commit });
+    const ack = vi.spyOn(tracker, 'acknowledge');
+    commit.mockRejectedValueOnce(new Error('Storage full'));
+    await expect(restored.recover()).rejects.toThrow('Storage full');
+    expect((await tracker.recover())?.state).toBe('paused');
+    expect(restored.stateMachine.state.kind).toBe('paused');
+    expect(ack).not.toHaveBeenCalled();
+    await restored.resume();
+    await restored.synchronize();
+    expect(ack).toHaveBeenCalledExactlyOnceWith(1);
+    expect((await restored.finish()).activity.samples).toHaveLength(1);
   });
   it('persists recovery lifecycle even when there are no new observations', async () => {
     const { recorder, commit } = fixture();

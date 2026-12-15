@@ -10,7 +10,8 @@ export interface JournalPlace {
 /** Saves belong to their original place, even if selection changes during a protected write. */
 export function usePlaceJournal(service: PlaceJournalService | null, place: JournalPlace | null) {
   const [entry, setEntry] = useState<PlaceJournalEntry | null>(null);
-  const [draft, setDraft] = useState('');
+  const [edit, setDraft] = useState<string | null>(null);
+  const draft = edit ?? entry?.note ?? '';
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
@@ -19,28 +20,43 @@ export function usePlaceJournal(service: PlaceJournalService | null, place: Jour
   useEffect(() => {
     mounted.current = true;
     generation.current++;
-    const saved = service && place ? service.get(place.id) : null;
-    setEntry(saved);
-    setDraft(saved?.note ?? '');
+    setEntry(service && place ? service.get(place.id) : null);
+    setDraft(null);
     setStatus('');
+    const unsubscribe = service?.subscribe((id) => {
+      if (id === place?.id) setEntry(service.get(id));
+    });
     return () => {
+      unsubscribe?.();
       mounted.current = false;
       generation.current++;
     };
   }, [service, place?.id]);
 
-  async function save(checkIn: boolean): Promise<void> {
+  async function save(checkIn: boolean, toggleBookmark = false): Promise<void> {
     if (!service || !place || inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     const request = generation.current;
     const occurredAt = new Date().toISOString();
-    setStatus(checkIn ? 'Saving private check-in…' : 'Saving private note…');
+    setStatus(
+      toggleBookmark
+        ? 'Updating bookmark…'
+        : checkIn
+          ? 'Saving private check-in…'
+          : 'Saving private note…',
+    );
     try {
       const saved = await service.save(place.id, (prior) => ({
         featureId: place.id,
         featureName: place.name,
-        note: draft,
+        // An earlier queued write may have changed the note since this screen rendered.
+        note: toggleBookmark || edit === null ? (prior?.note ?? '') : edit,
+        ...(toggleBookmark
+          ? { bookmarked: !prior?.bookmarked }
+          : prior?.bookmarked === undefined
+            ? {}
+            : { bookmarked: prior.bookmarked }),
         checkIns: checkIn
           ? [
               ...(prior?.checkIns ?? []),
@@ -53,10 +69,15 @@ export function usePlaceJournal(service: PlaceJournalService | null, place: Jour
         updatedAt: occurredAt,
       }));
       if (request === generation.current) {
-        setEntry(saved);
-        setDraft(saved.note);
+        if (!toggleBookmark) setDraft(null);
         setStatus(
-          checkIn ? 'Checked in. Your note is saved privately.' : 'Your private note is saved.',
+          toggleBookmark
+            ? saved.bookmarked
+              ? 'Place bookmarked.'
+              : 'Bookmark removed. Notes and check-ins are kept.'
+            : checkIn
+              ? 'Checked in. Your note is saved privately.'
+              : 'Your private note is saved.',
         );
       }
     } catch (error) {
@@ -69,5 +90,5 @@ export function usePlaceJournal(service: PlaceJournalService | null, place: Jour
       if (mounted.current) setBusy(false);
     }
   }
-  return { entry, draft, setDraft, status, busy, save };
+  return { entry, draft, setDraft, status, busy, save, toggleBookmark: () => save(false, true) };
 }

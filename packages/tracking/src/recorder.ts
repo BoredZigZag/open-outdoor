@@ -54,6 +54,16 @@ export class RecorderTransitionError extends Error {
   }
 }
 
+function copyObservation(point: TrackObservation): TrackObservation {
+  // Coordinates are the only nested value in the tracking contract. Keep the
+  // deep-copy guarantee for adapters that attach additional structured data.
+  for (const key in point) {
+    if (key !== 'coordinate' && typeof point[key as keyof TrackObservation] === 'object')
+      return structuredClone(point);
+  }
+  return { ...point, coordinate: [...point.coordinate] };
+}
+
 export class RecorderStateMachine {
   private current: RecorderState = { kind: 'idle' };
   private observations = new Map<number, TrackObservation>();
@@ -63,8 +73,8 @@ export class RecorderStateMachine {
   }
 
   get committedObservations(): readonly TrackObservation[] {
-    return structuredClone(
-      [...this.observations.values()].sort((left, right) => left.sequence - right.sequence),
+    return Array.from(this.observations.values(), copyObservation).sort(
+      (left, right) => left.sequence - right.sequence,
     );
   }
 
@@ -111,10 +121,12 @@ export class RecorderStateMachine {
       if (!Number.isSafeInteger(observation.sequence) || observation.sequence < 1)
         throw new RangeError('observation sequence must be a positive safe integer');
       const prior = staged.get(observation.sequence) ?? this.observations.get(observation.sequence);
-      if (prior !== undefined && JSON.stringify(prior) !== JSON.stringify(observation)) {
-        throw new Error(`conflicting observation ${observation.sequence}`);
+      if (prior !== undefined) {
+        if (JSON.stringify(prior) !== JSON.stringify(observation))
+          throw new Error(`conflicting observation ${observation.sequence}`);
+        continue;
       }
-      staged.set(observation.sequence, structuredClone(observation));
+      staged.set(observation.sequence, copyObservation(observation));
       highest = Math.max(highest, observation.sequence);
     }
     for (const [sequence, observation] of staged) this.observations.set(sequence, observation);

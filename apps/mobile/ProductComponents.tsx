@@ -16,6 +16,7 @@ import {
   type AppSection,
 } from '@open-outdoor/shared';
 
+import { FieldArt, type Print } from './FieldArt';
 import { usePalette } from './theme';
 export { AppearanceContext, usePalette } from './theme';
 
@@ -117,6 +118,7 @@ export interface ProductButtonProps {
   readonly onPress: () => void | Promise<unknown>;
 
   readonly expanded?: boolean;
+  readonly variant?: 'segment' | 'floating' | 'inline';
 }
 
 export function ProductButton({
@@ -137,6 +139,7 @@ export function ProductButton({
   icon,
 
   expanded,
+  variant,
 
   onPress,
 }: ProductButtonProps) {
@@ -154,7 +157,8 @@ export function ProductButton({
 
   const unavailable = disabled || busy || pending;
 
-  const color = destructive ? p.danger : primary ? p.onAccent : p.text;
+  const filled = primary || (variant === 'segment' && selected);
+  const color = destructive ? p.danger : filled ? p.onAccent : p.text;
 
   return (
     <Pressable
@@ -199,7 +203,12 @@ export function ProductButton({
 
         minWidth: t.target.minimum,
 
-        borderRadius: t.radius.control,
+        borderRadius:
+          variant === 'floating' || variant === 'segment' ? t.radius.badge : t.radius.control,
+        ...(variant === 'segment' || variant === 'inline'
+          ? { flexGrow: 1, flexBasis: variant === 'segment' ? 95 : 120 }
+          : {}),
+        ...(variant === 'floating' ? floatingShadow : {}),
 
         borderWidth: focused ? t.border.selected : 1,
 
@@ -207,13 +216,25 @@ export function ProductButton({
           ? p.focus
           : destructive
             ? p.danger
-            : selected || primary
-              ? p.accent
-              : p.border,
+            : p.background === '#000000'
+              ? p.border
+              : filled
+                ? p.accent
+                : variant === 'segment'
+                  ? 'transparent'
+                  : expanded !== undefined
+                    ? 'transparent'
+                    : p.rule,
 
-        backgroundColor: primary ? p.accent : selected || pressed ? p.selected : p.surface,
+        backgroundColor: filled
+          ? p.accent
+          : selected || pressed || variant === 'inline'
+            ? p.selected
+            : variant === 'segment' || expanded !== undefined
+              ? 'transparent'
+              : p.surface,
 
-        paddingHorizontal: t.space.lg,
+        paddingHorizontal: expanded !== undefined ? 0 : variant === 'inline' ? 10 : t.space.lg,
 
         paddingVertical: t.space.md,
 
@@ -221,11 +242,14 @@ export function ProductButton({
 
         alignItems: 'center',
 
-        justifyContent: 'center',
+        justifyContent: variant === 'floating' || expanded !== undefined ? 'flex-start' : 'center',
+        ...(expanded !== undefined
+          ? { borderBottomWidth: 1, borderBottomColor: p.rule, borderRadius: 0 }
+          : {}),
 
         gap: t.space.sm,
 
-        opacity: unavailable ? 0.6 : 1,
+        opacity: unavailable ? 0.6 : pressed ? 0.8 : 1,
       })}
     >
       {icon ? <ProductIcon name={icon} color={color} /> : null}
@@ -240,11 +264,16 @@ export function ProductButton({
 
           fontWeight: '700',
 
-          textAlign: 'center',
+          textAlign: expanded !== undefined ? 'left' : 'center',
         }}
       >
         {error ? `${label}. ${error}` : busy || pending ? `${label}…` : label}
       </Text>
+      {expanded !== undefined ? (
+        <Text style={{ marginLeft: 'auto', color: p.muted, fontSize: 20 }}>
+          {expanded ? '−' : '+'}
+        </Text>
+      ) : null}
     </Pressable>
   );
 }
@@ -285,7 +314,7 @@ export function ProductCard({
       <Text
         accessibilityRole="header"
 
-        style={{ color: p.text, fontSize: t.type.title, fontWeight: '700' }}
+        style={{ color: p.text, fontSize: t.type.title, fontFamily: serif }}
       >
         {title}
       </Text>
@@ -323,7 +352,7 @@ export function FieldNotice({ state, detail }: { state: FieldState; detail?: str
 
         marginBottom: t.space.lg,
 
-        backgroundColor: p.background,
+        backgroundColor: notice.tone === 'caution' ? p.warm : p.selected,
 
         gap: t.space.sm,
       }}
@@ -390,32 +419,44 @@ export function ProductMetric({
       style={{
         paddingVertical: 8,
         gap: 6,
+        alignItems: 'center',
         flexBasis: 80,
         flexGrow: 1,
       }}
     >
-      <Text style={{ color: p.muted, fontSize: 14, fontWeight: '600' }}>{label}</Text>
       <Text
         style={{
           color: degraded ? p.caution : p.text,
           fontSize: 24,
           lineHeight: 32,
-          fontWeight: '800',
+          fontWeight: '600',
+          fontVariant: ['tabular-nums'],
+          textAlign: 'center',
         }}
       >
         {value ?? '—'}
       </Text>
+      <Text style={{ color: p.muted, fontSize: 14, textAlign: 'center' }}>{label}</Text>
       {degraded ? <Text style={{ color: p.caution, fontSize: 13 }}>Reduced confidence</Text> : null}
     </View>
   );
 }
 
-export const controlGroup: ViewStyle = { gap: t.space.md, marginBottom: t.space.lg };
+export const serif = Platform.OS === 'ios' ? 'Georgia' : 'serif';
+export const floatingShadow: ViewStyle = {
+  shadowColor: '#0b3026',
+  shadowOpacity: 0.14,
+  shadowRadius: 8,
+  shadowOffset: { width: 0, height: 3 },
+  elevation: 3,
+};
 
 /** A single readable row, including a text and shape companion for switches. */
 export function ProductRow({
   title,
   subtitle,
+  scene,
+  floating = false,
   icon = 'folder',
   onPress,
   checked,
@@ -423,6 +464,8 @@ export function ProductRow({
 }: {
   title: string;
   subtitle?: string;
+  scene?: Print;
+  floating?: boolean;
   icon?: IconName;
   onPress: () => void | Promise<unknown>;
   checked?: boolean;
@@ -461,19 +504,36 @@ export function ProductRow({
           });
       }}
       style={({ pressed }) => ({
-        minHeight: 78,
-        padding: 16,
-        borderRadius: 14,
-        backgroundColor: pressed ? p.selected : p.surface,
-        borderWidth: focused ? 3 : p.background === '#000000' ? 1 : 0,
-        borderColor: focused ? p.focus : p.border,
+        minHeight: 62,
+        paddingVertical: 12,
+        paddingHorizontal: floating ? 14 : 2,
+        backgroundColor: pressed ? p.selected : floating ? p.surface : 'transparent',
+        borderWidth: focused ? 3 : 0,
+        borderBottomWidth: focused ? 3 : 1,
+        borderColor: focused ? p.focus : p.rule,
+        ...(floating ? { ...floatingShadow, borderRadius: 17 } : {}),
         flexDirection: 'row',
         gap: 12,
         alignItems: 'center',
         opacity: disabled || pending ? 0.6 : 1,
       })}
     >
-      <ProductIcon name={icon} color={p.accent} />
+      {scene ? (
+        <FieldArt scene={scene} height={68} style={{ width: 72, borderRadius: 15 }} />
+      ) : (
+        <View
+          style={{
+            width: 42,
+            height: 42,
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: p.selected,
+            borderRadius: 14,
+          }}
+        >
+          <ProductIcon name={icon} size={22} color={p.accent} />
+        </View>
+      )}
       <View style={{ flex: 1, gap: 4 }}>
         <Text style={{ color: p.text, fontSize: 17, fontWeight: '700' }}>{title}</Text>
         {subtitle || error ? (
@@ -514,12 +574,14 @@ export function ProductDisclosure({
   title,
   children,
   icon = 'info',
+  initiallyOpen = false,
 }: {
   title: string;
   children: ReactNode;
   icon?: IconName;
+  initiallyOpen?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(initiallyOpen);
   return (
     <View style={{ gap: 12 }}>
       <ProductButton
@@ -546,16 +608,16 @@ export function ProductHeader({
   const p = usePalette();
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12 }}>
-      {onBack ? (
-        <ProductButton label="Back" hint="Return to the previous page" onPress={onBack} />
-      ) : null}
+      {onBack ? <ProductIconButton icon="back" label="Back" onPress={onBack} /> : null}
       <Text
         accessibilityRole="header"
         style={{
           flex: 1,
           color: p.text,
-          fontSize: 25,
-          fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
+          fontSize: onBack ? 29 : t.type.display,
+          letterSpacing: -1,
+          lineHeight: onBack ? 36 : 47,
+          fontFamily: serif,
         }}
       >
         {title}
@@ -572,7 +634,9 @@ export function ProductIconButton({
   icon,
   onPress,
   selected = false,
+  disabled = false,
 }: {
+  disabled?: boolean;
   label: string;
   icon: IconName;
   onPress: () => void;
@@ -584,7 +648,8 @@ export function ProductIconButton({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ selected }}
+      disabled={disabled}
+      accessibilityState={{ selected, disabled }}
       onPress={onPress}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
@@ -593,42 +658,15 @@ export function ProductIconButton({
         minHeight: 52,
         borderRadius: 26,
         borderWidth: focused ? 3 : 1,
-        borderColor: focused ? p.focus : p.border,
-        backgroundColor: selected || pressed ? p.selected : p.surface,
+        borderColor: focused ? p.focus : p.rule,
+        ...floatingShadow,
+        backgroundColor: selected ? p.accent : pressed ? p.selected : p.surface,
         alignItems: 'center',
         justifyContent: 'center',
       })}
     >
-      <ProductIcon name={icon} color={p.accent} />
+      <ProductIcon name={icon} color={selected ? p.onAccent : p.accent} />
     </Pressable>
-  );
-}
-
-export function ProductDetail({
-  detail,
-}: {
-  detail: import('@open-outdoor/shared').DetailPresentation;
-}) {
-  const p = usePalette();
-
-  return (
-    <ProductCard title={detail.name}>
-      <OriginBadge origin={detail.origin} />
-
-      {(
-        ['source', 'coverage', 'freshness', 'restrictions', 'uncertainty', 'provenance'] as const
-      ).map((key) => (
-        <Text
-          key={key}
-
-          style={{ color: p.text, fontSize: t.type.body, lineHeight: t.type.lineHeight }}
-        >
-          <Text style={{ fontWeight: '700' }}>{key[0]!.toUpperCase() + key.slice(1)}: </Text>
-
-          {detail[key]}
-        </Text>
-      ))}
-    </ProductCard>
   );
 }
 
@@ -650,7 +688,7 @@ export function ProductNavigation({
         flexDirection: 'row',
         backgroundColor: p.surface,
         borderTopWidth: 1,
-        borderTopColor: p.border,
+        borderTopColor: p.rule,
         paddingHorizontal: 8,
         paddingTop: 4,
         paddingBottom: 0,
@@ -672,10 +710,26 @@ export function ProductNavigation({
             alignItems: 'center',
             justifyContent: 'center',
             gap: 2,
-            backgroundColor: section === item || pressed ? p.selected : p.surface,
+            backgroundColor: pressed ? p.selected : p.surface,
           })}
         >
-          <ProductIcon name={item} color={section === item ? p.accent : p.muted} size={22} />
+          <View
+            style={{
+              borderRadius: 24,
+              width: 56,
+              maxWidth: '100%',
+              height: 32,
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: section === item ? p.accent : 'transparent',
+            }}
+          >
+            <ProductIcon
+              name={item === 'explore' ? 'compass' : item}
+              color={section === item ? p.onAccent : p.muted}
+              size={22}
+            />
+          </View>
 
           <Text
             style={{

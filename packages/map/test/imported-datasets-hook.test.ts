@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { act, create } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { restoreMapDatasets } from '../src';
+import { parseMapDataset, restoreMapDatasets, serializeMapDatasets } from '../src';
 
 const native = vi.hoisted(() => ({
   mapImportAvailable: true,
@@ -87,6 +87,49 @@ it('does not expose a failed save as installed and allows retry of the reviewed 
     await service.commitDataset(draft!);
   });
   expect(service.datasets).toHaveLength(1);
+});
+
+it('retries a failed restore without allowing an old reset to discard the recovered data', async () => {
+  const dataset = parseMapDataset(picked.text, picked.id, picked.name);
+  native.loadMapDatasets
+    .mockRejectedValueOnce(new Error('Storage unavailable'))
+    .mockResolvedValueOnce(serializeMapDatasets([dataset]));
+  await act(async () => tree.update(createElement(Harness, { key: 'retry' })));
+  expect(service.restoreFailed).toBe(true);
+  expect(service.ready).toBe(false);
+  const staleReset = service.resetDatasets;
+  await act(async () => {
+    await service.prepareDataset();
+  });
+  expect(native.pickMapDataset).not.toHaveBeenCalled();
+  await act(async () => {
+    await service.retryRestore();
+  });
+  expect(service.ready).toBe(true);
+  expect(service.restoreFailed).toBe(false);
+  await act(async () => {
+    await staleReset();
+    await service.resetDatasets();
+  });
+  expect(service.datasets).toEqual([dataset]);
+  expect(native.saveMapDatasets).not.toHaveBeenCalled();
+});
+
+it('permits an explicit reset only after restore fails and keeps a failed reset retryable', async () => {
+  native.loadMapDatasets.mockResolvedValueOnce('{invalid');
+  await act(async () => tree.update(createElement(Harness, { key: 'corrupt' })));
+  expect(service.restoreFailed).toBe(true);
+  native.saveMapDatasets.mockRejectedValueOnce(new Error('Storage locked'));
+  await act(async () => {
+    await service.resetDatasets();
+  });
+  expect(service.ready).toBe(false);
+  expect(service.status).toBe('Storage locked');
+  await act(async () => {
+    await service.resetDatasets();
+  });
+  expect(service.ready).toBe(true);
+  expect(native.saveMapDatasets).toHaveBeenLastCalledWith(serializeMapDatasets([]));
 });
 
 it('keeps cancelled and invalid files out of the inventory', async () => {

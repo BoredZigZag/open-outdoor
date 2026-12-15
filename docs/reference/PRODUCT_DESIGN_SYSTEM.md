@@ -1,36 +1,37 @@
 # WP-501 Product design system
 
-Status: visual direction revised and styling integrated. The approved native bar layout has synthetic layout and navigation regression coverage; physical production acceptance remains gated.
+Field Atlas II is the approved visual system. Start with the [visual direction](../design/visual-direction.md) and [illustrated guide](../design/Open%20Outdoor%20Visual%20Design%20Guide.docx). The 38 concept collections use synthetic records. Actual screens depend on installed coverage, device capabilities, permissions and saved activities.
 
-## Decomposition and flows
+## Identity and tokens
 
-WP-501 is XL. Before styling, it is decomposed into: A shared original tokens and icon geometry; B reusable native and browser components with exhaustive states; C local light/dark/high-contrast map styles and semantic legend; D app integration, interactive catalog, tests and evidence. No external brand assets, fonts, imagery or styles are imported.
+The canonical values live in [design-system.ts](../../packages/shared/src/design-system.ts). The name is Open Outdoor. Preserve the proportions and clear space of the [ridge, reflection and sun mark](../../apps/mobile/assets/README.md). Use the full-color square for the app icon and About. Keep the compass for Explore, magnifier for Search, segmented path for Track and bookmark for Saved.
 
-Low-fidelity flow baseline (reading order, before visual treatment):
+| Role | Light | Dark | High contrast |
+| --- | --- | --- | --- |
+| Background | #FAF8EF | #102820 | #000000 |
+| Surface | #FFFEF8 | #1A372C | #000000 |
+| Ink | #143B2D | #FAF6E7 | #FFFFFF |
+| Secondary text | #51675D | #BDD0C3 | #EEEEEE |
+| Accent | #13543E | #B4DCAD | #B2EEFF |
+| Selected | #E4ECDF | #2B4B3C | #163E4B |
+| Caution | #79520B | #F2D08D | #FFF19D |
+| Danger | #9D292C | #FFB3AC | #FFBDBD |
+| Route | #9C325B | #FFAFD6 | #FFC2EA |
+| Location | #164FBC | #B2D1FF | #C9E0FF |
 
-- Explore: compact brand and section introduction → map and legend → selected place evidence and provenance → Track action.
-- Search: navigation → labeled query and filters → result count/empty state → result detail retaining map context.
-- Track: navigation → recording/checkpoint status → glanceable metrics → start or resume → pause → deliberate finish/save. Recovery retains a separate discard confirmation.
-- Saved: navigation → private origin notice → saved list or empty state → activity detail.
-- Settings remain secondary; appearance overrides do not compete with recording actions.
-- The native header opens a dedicated Settings page for installed public packages, private imports, bundled source inventories, appearance, licenses and advanced diagnostics. The bottom navigation remains outside scrolling content and fills the bottom safe area; its controls clear the home indicator. Explore avoids duplicate headings and routine readiness paragraphs, with an expandable map legend.
-- Explore's map extends behind the status area to the screen's top edge. Search, Settings and category controls float over it, offset by the device's top safe-area inset. An active recording banner joins these floating controls instead of shrinking the map. Measured toolbar height keeps location, zoom and attribution controls below the toolbar as text and recording state change. Other pages retain top safe-area protection. Bottom tabs use compact spacing, at least 52-pixel targets and wrapping labels; their height grows with larger text.
+Use Georgia or a platform serif for page names and place titles. The display size is 39 points, title 23, body 17, caption 14 and category label 12. Use system text and tabular digits for the 54-point timer. Allow native scaling. Space elements by 4, 8, 12, 16, 24 or 32 points. Controls have 17-point corners, cards 23, capsules 26 and sheets 30. Use light rules between rows. Reserve shadows for floating controls and sheets.
 
-Each surface must wrap at narrow widths and increased text size. Native recorder actions retain their existing storage/sensor behavior. Browser examples are explicitly synthetic QA, never claims of a working native sensor or installed catalog.
+[FieldArt](../../apps/mobile/FieldArt.tsx) uses seven offline landscape prints. Keep them decorative and separate from data. The home icon, prints, category-independent line geometry and [synthetic terrain](../../apps/browser-fixture/src/terrain.jpg) are original project assets under Apache-2.0. The native icon renderer uses view segments and circles. The browser uses matching SVG geometry. Existing map fonts, attributions and license texts remain in force.
 
-## Brand and asset provenance
+## Screen behavior
 
-The visual direction pairs deep forest green with warm linen, pale sage, and restrained ochre. Map route and location marks keep separate semantic colors. Nature apps such as AllTrails informed familiar discovery patterns for maps, route details, search, and saved outings. Open Outdoor keeps project-authored brand tokens, illustration, icon geometry, and map styles; external logos, photos, downloaded fonts, and icon packs were not reused. The app uses the platform system typeface. This record describes asset provenance, not trademark clearance.
-
-
-
-| Asset | Source of truth | Rights / dependencies |
-| --- | --- | --- |
-| Brand, color, type, spacing, radius, border, elevation, motion and haptic tokens | `packages/shared/src/design-system.ts` | Original, Apache-2.0 |
-| Eleven coherent line icons | `iconPaths` in the shared system | Original, Apache-2.0; SVG on browser, native View line segments on iOS |
-| Light, dark and high-contrast map documents | `packages/map/src/product-style.ts` | Original, Apache-2.0; no remote glyphs, sprites, fonts or styles |
-| Schematic map and mountain illustration | `apps/browser-fixture/src/main.ts` | Original synthetic QA map and project artwork; never geographic evidence |
-| Browser QA dependency | Playwright 1.62.1 | Apache-2.0; development only, pinned in lockfile |
+- **Explore** fills the area above navigation. Offset floating actions by the top safe area. Measure the toolbar and recording banner before positioning attribution, zoom and location controls. The selection sheet scrolls. Keep the map mounted across tabs and Settings.
+- **Search** retains text and category. Offer quick campsite, wild camping and water filters alongside the full picker. Use a print, name, type and origin for results where available. Keep search usable after a render failure.
+- **Place details** group the category and source with access, visitor information and any supplied amenities. Read up to five amenities in the summary and retain the full list. Keep opening hours, fees, descriptions, conditions, dates, attribution and community reports attached to the source. Disable Directions and its handoff when navigation is disallowed.
+- **Track** shows mode and location access before starting, then status, elapsed time, distance, ascent, speed, GPS and available elevation. Keep the path disclosure, pause, resume, recovery, finish review and save retry. Discard remains a separate confirmation.
+- **Saved** uses segmented Hikes and Places choices. Show a cover for the first saved hike with durable measurements. Opening it still loads the recording on the map. A bookmark uses an optional boolean on the existing private journal entry. Removing it keeps notes and check-ins. Removing an otherwise empty bookmark deletes the entry. A failed protected write never publishes the change.
+- **Settings** groups Maps, Appearance, Recording, About and sources, and Advanced. Preserve installed inventory, visibility, source evidence, review before import, pairing fingerprints, update verification, rollback, revocation and deletion confirmations. Keep diagnostics and sharing explicit. Preserve a readable startup fallback.
+- **Navigation** has four named destinations in a separate bottom safe area. In the wide browser map a rail sits beside the map and selection panel. The browser fixture uses session-only example bookmarks. Device tracking, trusted transfers and map installation remain native.
 
 ## Component contract and state coverage
 
@@ -43,7 +44,7 @@ The shared `componentCatalog` is the state inventory. Native components live in 
 | Notice | All 24 field states below | Title, body, original icon and semantic tone; live announcements only at active state surfaces, not the entire static catalog. |
 | Origin badge | Public catalog, private catalog, private activity, unknown; synthetic fixture explicitly named | Never infer public origin from an unrecognized value. A private label does not grant redistribution rights. |
 | Card | Default, selected, empty | Wrapping content, heading, border; explicit selection label; meaningful empty-state next step. |
-| Search | Default, focused, populated, empty, disabled | Visible name, local text/filter results and result count. Browser filter and query survive appearance changes. Native search uses the existing synthetic fixture. |
+| Search | Default, focused, populated, empty, disabled | Visible name, local text/filter results and result count. Browser filter and query survive appearance changes. Native search reads the configured local and installed catalogs. |
 | Metric | Available, unknown, degraded | Unknown is a word, not a fabricated zero; reduced confidence is written out. |
 | Detail | Fresh, stale, unknown, conflict, closure, private origin | Name, source, origin, coverage, freshness, restrictions, uncertainty and provenance; no current-access promise based on a source date. Untrusted browser strings are escaped. |
 | Legend | Collapsed, expanded | Seven camping statuses, individual text/mark and explanations; no color-only permission inference. |
@@ -56,7 +57,9 @@ Required field states: empty, loading, error, stale source, degraded GPS, offlin
 
 Layer order is background → land/water → road/trail → land status boundaries → clustered places → closures/hazards → selected route and halo → active recording and halo → user location and halo. Clusters use a 44-pixel radius through zoom 13; individual points progressively increase size with zoom. The selected route is dashed; recording is solid; the user position is ringed. Status boundary patterns supplement color; the semantic legend and non-map detail are required companions, especially where patterns coincide. Cluster membership/count and source/confidence remain the renderer's accessible detail responsibility.
 
-The browser schematic consumes the actual map paint definitions. The existing mobile app still uses its fixture map adapter and text alternative; this package supplies local style documents for the production renderer and does not claim a native GPU map render or installed field catalog. Native controls, search, detail, legend, metrics and cards consume the shared tokens. Diagnostics retain their dedicated acceptance UI.
+The native map uses MapLibre with local basemaps and installed overlays. See [OutdoorMap](../../apps/mobile/OutdoorMap.tsx), [outdoor styling](../../packages/map/src/outdoor-map.ts) and [state packages](../../packages/map/src/state-packages.ts). Preserve source geometry, category colors, cluster counts and zoom-dependent density. Distinguish the last sampled position from the live GPS indicator. Keep discontinuities across pauses in the path and profile.
+
+The browser illustration has its own synthetic paths and selectable camp, land, trail, viewpoint and water examples. Never copy its routes or access assumptions into production data. The 32 native place categories and seven camping statuses use the shared category definitions and map legend. Explicit source status governs camping labels. Leave uncertain use visible even when a site has a tent symbol.
 
 ## Appearance, motion and feedback
 
@@ -69,7 +72,7 @@ Every enabled palette text pair is tested at 4.5:1 and meaningful control/map ha
 1. Use the repository-pinned Node and pnpm versions and run `pnpm install --frozen-lockfile`.
 2. Run `pnpm quality`, `pnpm test:privacy`, and `pnpm build:ios:bundle`.
 3. Install Chromium with `pnpm exec playwright install chromium`, then run `pnpm test:design:browser`. Alternatively set `BROWSER_CHANNEL=msedge` for an installed Edge browser.
-4. Inspect `dist/design-qa/report.json` and six synthetic screenshots. Browser checks cover 320/1024-pixel widths, all appearances, 200% text, target sizes, keyboard skip/focus, search/filter/empty/detail, native-capability messaging, private origin, state changes, disabled/busy controls, reduced motion and absence of external requests.
+4. Inspect `dist/design-qa/report.json` and the synthetic screenshots. Browser checks cover 320, 390 and 1024-pixel widths, all appearances, 200% text, target sizes, keyboard skip/focus, search/filter/empty/detail, campground bookmarks, land selection, native-capability messaging, private origin, state changes, disabled/busy controls, reduced motion and absence of external requests.
 5. For interactive review, run `pnpm --filter @open-outdoor/browser-fixture exec vite --host 127.0.0.1`. Review the catalog, all field states and camping legend using keyboard and supported appearances.
 
 No browser result closes physical iPhone 14, VoiceOver, Dynamic Type, outdoor-readability, energy, endurance or production GPU-map gates. Record those on a pinned candidate in WP-502/WP-503 and the WP-506 release audit.

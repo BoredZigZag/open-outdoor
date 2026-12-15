@@ -138,6 +138,22 @@ describe('WP-403 captured hikes in the map and elevation graphic', () => {
     expect(display.coordinates.at(-1)).toEqual(observations.at(-1)!.coordinate);
   });
 
+  it('keeps full hike bounds and elevation extrema when display sampling omits a turn', () => {
+    const observations = Array.from({ length: 5000 }, (_, i) =>
+      point(i + 1, { coordinate: i === 1 ? [-75, 43] : [-74, 41] }),
+    );
+    const saved = revision(observations, {
+      elevationProfile: observations.map(({ sequence }) => ({
+        sequence,
+        elevationM: sequence === 2 ? 800 : sequence === 4 ? -5 : 120,
+      })),
+    });
+    const display = recordedHikeDisplay(observations, saved);
+    expect(display.coordinates).not.toContainEqual([-75, 43]);
+    expect(display.bounds).toEqual([-75, 41, -74, 43]);
+    expect(display.route).toMatchObject({ minimumElevationM: -5, maximumElevationM: 800 });
+  });
+
   it('retains missing or invalid altitude gaps before profile simplification', () => {
     const observations = Array.from({ length: 1000 }, (_, i) => point(i + 1));
     for (const invalid of [undefined, NaN, 100001]) {
@@ -253,8 +269,13 @@ describe('WP-403 captured hikes in the map and elevation graphic', () => {
     );
     const summary = await recovered.finish('2026-09-16T00:02:00.000Z');
     const snapshot = restoredRepository.exportSnapshot();
-    const reopened = new InMemoryPrivateRepository(snapshot).listActivities()[0]!;
-    const saved = snapshot.revisions.at(-1)!;
+    const library = new InMemoryPrivateRepository(snapshot);
+    const { id, name, startedAt } = summary.activity;
+    expect(library.listFinishedHikes()).toEqual([{ id, name, startedAt }]);
+    expect(library.plannedFeatureFor(id)).toBe('import-local-trail');
+    const reopened = library.activityFor(id)!;
+    const saved = library.latestRevisionFor(id)!;
+    expect(saved).toEqual(snapshot.revisions.at(-1));
     const display = recordedHikeDisplay(storedHikeObservations(reopened), saved);
     expect(display.route).toMatchObject({
       distanceM: summary.distanceM,

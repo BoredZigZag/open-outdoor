@@ -10,6 +10,8 @@ const native = vi.hoisted(() => ({
 
 vi.mock('../../../apps/mobile/node_modules/react-native', () => ({
   View: 'view',
+  Image: 'image',
+  Pressable: 'pressable',
   ScrollView: 'scroll',
   Platform: { OS: 'ios' },
   AppState: { currentState: 'inactive', addEventListener: () => ({ remove: () => {} }) },
@@ -89,6 +91,7 @@ vi.mock('../../../apps/mobile/MapSettings', () => ({
 vi.mock('../../../apps/mobile/PlaceNote', () => ({ PlaceNote: 'place-note' }));
 import App from '../../../apps/mobile/App';
 import { createMobileApplication } from '../../../apps/mobile/application';
+import { InMemoryPrivateRepository } from '../../storage/src';
 
 let root: ReturnType<typeof create>;
 beforeEach(() => {
@@ -175,20 +178,24 @@ it('opens saved notes directly even when their map package is absent', async () 
     note: 'Kept note',
     checkIns: [],
   };
-  const service = { get: vi.fn(() => place), save: vi.fn() };
+  const listPlaceJournal = vi.fn(() => [place]);
+  const service = { get: vi.fn(() => place), save: vi.fn(), subscribe: () => () => {} };
   vi.mocked(createMobileApplication).mockResolvedValue({
     placeJournal: service,
-    repository: { listPlaceJournal: () => [place] },
-    library: { list: () => [] },
+    repository: { listPlaceJournal, listFinishedHikes: () => [] },
   } as never);
   await act(async () => {
     root = create(createElement(App));
   });
+  await act(async () => root.root.findByType('map').props.onQueryChange('Synthetic'));
+  expect(listPlaceJournal).not.toHaveBeenCalled();
   await act(async () => root.root.findByType('navigation').props.onChange('saved'));
   const button = (label: string) =>
     root.root.findAllByType('button').find((node) => node.props.label === label)!;
   await act(async () => button('Places').props.onPress());
+  expect(listPlaceJournal).toHaveBeenCalledTimes(1);
   await act(async () => button(place.featureName).props.onPress());
+  expect(listPlaceJournal).toHaveBeenCalledTimes(1);
   expect(root.root.findByType('sheet').props.title).toBe('Place note');
   expect(root.root.findByType('place-note').props).toMatchObject({
     place: { id: place.featureId, name: place.featureName },
@@ -196,6 +203,110 @@ it('opens saved notes directly even when their map package is absent', async () 
   });
   expect(root.root.findByType('map').props.statePackages.packages).toEqual([]);
 });
+
+it('loads only the requested saved hike and frames its track on Explore', async () => {
+  native.available = true;
+  const repository = new InMemoryPrivateRepository();
+  const startedAt = '2026-10-03T12:00:00Z';
+  repository.createActivity({
+    id: 'hike',
+    name: 'Synthetic',
+    lifecycle: 'recording',
+    mode: 'balanced',
+    startedAt,
+    finishedAt: null,
+  });
+  repository.appendSamples('hike', [
+    {
+      activityId: 'hike',
+      sequence: 1,
+      coordinate: [-74, 42],
+      recordedAt: startedAt,
+      horizontalAccuracyM: 5,
+      verticalAccuracyM: null,
+      altitudeM: null,
+      pressureKPa: null,
+      paused: false,
+      segment: 1,
+    },
+  ]);
+  repository.updateActivityLifecycle('hike', 'finished', '2026-10-03T12:01:00Z');
+  const read = vi.spyOn(repository, 'activityFor');
+  const snapshot = vi.spyOn(repository, 'exportSnapshot');
+  vi.mocked(createMobileApplication).mockImplementation(
+    async (map) => ({ repository, map }) as never,
+  );
+  await act(async () => {
+    root = create(createElement(App));
+  });
+  expect(read).not.toHaveBeenCalled();
+  await act(async () => root.root.findByType('navigation').props.onChange('saved'));
+  expect(read).toHaveBeenCalledExactlyOnceWith('hike');
+  await act(async () => root.root.findByType('pressable').props.onPress());
+  expect(root.root.findByType('map').props.coverage).toEqual([-74, 42, -74, 42]);
+  expect(root.root.findByType('navigation').props.section).toBe('explore');
+  expect(snapshot).not.toHaveBeenCalled();
+});
+
+it.each(['start', 'recover'])(
+  'keeps the correct hike after a failed %s or pause checkpoint',
+  async (action) => {
+    native.available = true;
+    const repository = new InMemoryPrivateRepository();
+    repository.createActivity({
+      id: 'activity-session',
+      name: 'Morning walk',
+      lifecycle: 'recording',
+      mode: 'balanced',
+      startedAt: '2026-10-03T12:00:00Z',
+      finishedAt: null,
+    });
+    const stateMachine = {
+      state: { kind: 'paused', sessionId: 'session', mode: 'balanced' },
+      committedObservations: [],
+    };
+    const recorder = {
+      stateMachine,
+      start: vi.fn().mockRejectedValue(new Error('Storage full')),
+      recover: vi.fn().mockRejectedValue(new Error('Storage full')),
+      resume: async () => {
+        stateMachine.state.kind = 'recording';
+      },
+      synchronize: async () => 0,
+      pause: async () => {
+        stateMachine.state.kind = 'paused';
+        throw new Error('Storage full');
+      },
+    };
+    vi.mocked(createMobileApplication).mockImplementation(
+      async (map) => ({ repository, map, recorder }) as never,
+    );
+    if (action === 'recover')
+      native.inspectTrackingSession.mockResolvedValueOnce({
+        sessionId: 'session',
+        recording: false,
+      } as never);
+    await act(async () => {
+      root = create(createElement(App));
+    });
+    const capture = () => root.root.findByType('map').props.capture;
+    await act(async () => {
+      if (action === 'recover') await capture().onRecover();
+      else await capture().onStart('Morning walk');
+    });
+    expect(capture().view).toMatchObject({ name: 'Morning walk', state: 'paused' });
+    await act(async () => {
+      await capture().onResume();
+    });
+    expect(capture().view.state).toBe('recording');
+    await act(async () => {
+      await capture().onPause();
+    });
+    expect(capture().state).toBe('paused');
+    expect(capture().view.state).toBe('paused');
+    expect(capture().status).toContain('Storage full');
+  },
+);
 
 it('reviews before saving, keeps recording on return, and retains a failed save for retry', async () => {
   native.available = true;
@@ -220,14 +331,17 @@ it('reviews before saving, keeps recording on return, and retains a failed save 
   vi.mocked(createMobileApplication).mockResolvedValue({
     map,
     repository: {
-      exportSnapshot: () => ({ associations: [], revisions: [] }),
+      listFinishedHikes: () => (activity.lifecycle === 'finished' ? [activity] : []),
+      activityFor: () => activity,
+      plannedFeatureFor: () => undefined,
+      latestRevisionFor: () => undefined,
       listPlaceJournal: () => [],
     },
-    library: { list: () => [activity] },
     recorder: {
       start: vi.fn(async () => activity),
       finish,
-      stateMachine: { state: { kind: 'paused' }, committedObservations: [] },
+      finishPending: true,
+      stateMachine: { state: { kind: 'finished' }, committedObservations: [] },
     },
   } as never);
   await act(async () => {
@@ -261,7 +375,14 @@ it('reviews before saving, keeps recording on return, and retains a failed save 
     await button('Save hike').props.onPress();
   });
   expect(JSON.stringify(root.toJSON())).toContain('Storage full');
-  expect(root.root.findByType('recording').props.capture.state).toBe('paused');
+  expect(root.root.findByType('recording').props.capture.state).toBe('stopped');
+  expect(button('Keep recording')).toBeUndefined();
+  expect(button('Keep paused')).toBeUndefined();
+  await act(async () => button('Back').props.onPress());
+  expect(root.root.findByType('recording').props.capture.view.state).toBe('stopped');
+  await act(async () => {
+    await root.root.findByType('recording').props.capture.onFinish();
+  });
   await act(async () => {
     await button('Save hike').props.onPress();
   });
@@ -269,5 +390,9 @@ it('reviews before saving, keeps recording on return, and retains a failed save 
   expect(root.root.findAllByType('sheet')).toHaveLength(0);
   expect(root.root.findByType('recording').props.capture.state).toBe('idle');
   await act(async () => root.root.findByType('navigation').props.onChange('saved'));
-  expect(button('Synthetic hike')).toBeDefined();
+  const cover = root.root.findByType('pressable');
+  expect(cover.props.accessibilityLabel).toContain('Synthetic hike');
+  expect(cover.props.disabled).toBe(false);
+  expect(cover.findAllByType('image')).toHaveLength(1);
+  expect(cover.props.onPress).toEqual(expect.any(Function));
 });

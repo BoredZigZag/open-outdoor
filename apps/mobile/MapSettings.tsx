@@ -1,5 +1,6 @@
+import { FieldArt } from './FieldArt';
 import { useState } from 'react';
-import { Alert, Switch, View } from 'react-native';
+import { Alert, Switch, View, Image } from 'react-native';
 import { ProductText as Text } from './accessibility';
 import {
   ProductButton,
@@ -10,10 +11,11 @@ import {
   ProductRow,
   usePalette,
 } from './ProductComponents';
+import brandIcon from './assets/app-icon.png';
 import { LaptopPackages } from './LaptopPackages';
 import type { StatePackagesService } from './useStatePackages';
 import type { ImportedMapDatasetsService } from './useImportedMapDatasets';
-import type { ImportedMapDataset } from '@open-outdoor/map';
+import type { ImportedMapDataset, OutdoorFeatureIndex } from '@open-outdoor/map';
 import {
   mobileMapDataMetadata,
   mobileMapDataIndex,
@@ -22,6 +24,19 @@ import {
 import worldBasemapManifest from '../../packages/map/src/assets/world-basemap.manifest.json';
 import licenses from './map-licenses.json';
 import offlineMapLicenses from './offline-map-licenses.json';
+
+function coverageBounds(index: OutdoorFeatureIndex): [number, number, number, number] {
+  if (!index.features.length)
+    return [...worldBasemapManifest.bounds] as [number, number, number, number];
+  const bounds: [number, number, number, number] = [180, 90, -180, -90];
+  for (const feature of index.features) {
+    bounds[0] = Math.min(bounds[0], feature.bounds[0]);
+    bounds[1] = Math.min(bounds[1], feature.bounds[1]);
+    bounds[2] = Math.max(bounds[2], feature.bounds[2]);
+    bounds[3] = Math.max(bounds[3], feature.bounds[3]);
+  }
+  return bounds;
+}
 
 function InventoryRow({
   title,
@@ -46,9 +61,7 @@ function InventoryRow({
       style={{
         flexDirection: 'row',
         alignItems: 'center',
-        backgroundColor: p.surface,
-        borderRadius: 14,
-        paddingRight: 16,
+        paddingRight: 2,
         gap: 8,
       }}
     >
@@ -94,17 +107,6 @@ export function MapSettings({
   const [addAction, setAddAction] = useState<'files' | 'geojson' | null>(null);
   const entry = statePackages.packages.find((item) => item.state === selectedId);
   const dataset = imports.datasets.find((item) => item.id === selectedId);
-  const bundledBounds: [number, number, number, number] = mobileMapDataIndex.features.length
-    ? mobileMapDataIndex.features.reduce<[number, number, number, number]>(
-        (bounds, feature) => [
-          Math.min(bounds[0], feature.bounds[0]),
-          Math.min(bounds[1], feature.bounds[1]),
-          Math.max(bounds[2], feature.bounds[2]),
-          Math.max(bounds[3], feature.bounds[3]),
-        ],
-        [180, 90, -180, -90],
-      )
-    : ([...worldBasemapManifest.bounds] as [number, number, number, number]);
   const title =
     page === 'index'
       ? 'Maps'
@@ -118,16 +120,6 @@ export function MapSettings({
               import: 'Review import',
               laptop: 'Connect to laptop',
             }[page];
-  function showDatasetCoverage(value: ImportedMapDataset) {
-    const bounds: [number, number, number, number] = [180, 90, -180, -90];
-    for (const feature of value.index.features) {
-      bounds[0] = Math.min(bounds[0], feature.bounds[0]);
-      bounds[1] = Math.min(bounds[1], feature.bounds[1]);
-      bounds[2] = Math.max(bounds[2], feature.bounds[2]);
-      bounds[3] = Math.max(bounds[3], feature.bounds[3]);
-    }
-    onShowCoverage(bounds);
-  }
   const remove = (name: string, run: () => Promise<unknown>) =>
     Alert.alert(`Remove ${name}?`, 'Your notes and recordings will be kept.', [
       { text: 'Cancel', style: 'cancel' },
@@ -142,13 +134,20 @@ export function MapSettings({
   const group = (label: string) => (
     <Text
       accessibilityRole="header"
-      style={{ color: p.muted, fontSize: 14, fontWeight: '700', marginTop: 12 }}
+      style={{
+        color: p.muted,
+        fontSize: 12,
+        letterSpacing: 1.6,
+        textTransform: 'uppercase',
+        fontWeight: '700',
+        marginTop: 14,
+      }}
     >
       {label}
     </Text>
   );
   return (
-    <View style={{ gap: 12 }}>
+    <View style={{ gap: 6 }}>
       <ProductHeader
         title={title}
         onBack={() => {
@@ -159,10 +158,23 @@ export function MapSettings({
           }
         }}
       />
+      <FieldArt
+        scene={
+          page === 'private' || page === 'import'
+            ? 'camp'
+            : page === 'laptop' || page === 'add'
+              ? 'alpine'
+              : page === 'public'
+                ? 'dawn'
+                : 'forest'
+        }
+        height={page === 'index' ? 116 : 144}
+      />
       {page === 'index' ? (
         <>
           {group('Bundled')}
           <ProductRow
+            icon="map"
             title="World + regional map"
             subtitle="Always available offline"
             onPress={() => setPage('bundled')}
@@ -220,7 +232,15 @@ export function MapSettings({
             <Text accessibilityLiveRegion="polite">{statePackages.status}</Text>
           ) : null}
           {imports.status ? <Text accessibilityLiveRegion="polite">{imports.status}</Text> : null}
-          {!imports.ready && imports.status && !imports.status.startsWith('Install the IPA') ? (
+          {imports.restoreFailed ? (
+            <ProductButton
+              label="Retry loading datasets"
+              hint="Try opening saved private datasets again"
+              busy={imports.busy}
+              onPress={imports.retryRestore}
+            />
+          ) : null}
+          {imports.restoreFailed ? (
             <ProductButton
               label="Reset unreadable datasets…"
               hint="Confirm before clearing imported references; keep notes and recordings"
@@ -246,6 +266,7 @@ export function MapSettings({
           ) : null}
           <View style={{ marginTop: 20 }}>
             <ProductButton
+              icon="map"
               label="Add a map"
               hint="Install from Files or laptop, or import a private dataset"
               primary
@@ -268,7 +289,7 @@ export function MapSettings({
             <ProductButton
               label="Coverage"
               hint="Show bundled map coverage on Explore"
-              onPress={() => onShowCoverage(bundledBounds)}
+              onPress={() => onShowCoverage(coverageBounds(mobileMapDataIndex))}
             />
           </ProductCard>
           <ProductDisclosure title="Sources">
@@ -368,7 +389,7 @@ export function MapSettings({
             subtitle="Open on Explore"
             icon="explore"
             disabled={!dataset.visible || imports.busy}
-            onPress={() => showDatasetCoverage(dataset)}
+            onPress={() => onShowCoverage(coverageBounds(dataset.index))}
           />
           <ProductDisclosure title="File details">
             <Text>GeoJSON · {dataset.name}</Text>
@@ -387,6 +408,7 @@ export function MapSettings({
       {page === 'add' ? (
         <>
           <ProductRow
+            icon="folder"
             title="From Files"
             subtitle="Install a public state package"
             disabled={!statePackages.ready || statePackages.busy}
@@ -396,6 +418,7 @@ export function MapSettings({
             }}
           />
           <ProductRow
+            icon="layers"
             title="From laptop"
             subtitle="Join the laptop hotspot"
             onPress={() => setPage('laptop')}
@@ -465,7 +488,13 @@ export function MapSettings({
 export function MapNotices() {
   return (
     <View style={{ gap: 16 }}>
+      <FieldArt scene="dawn" height={170} />
       <ProductCard title="Open Outdoor">
+        <Image
+          accessible={false}
+          source={brandIcon}
+          style={{ width: 68, height: 68, borderRadius: 16 }}
+        />
         <Text>Offline maps and private hikes</Text>
       </ProductCard>
       <ProductDisclosure title="Map sources">

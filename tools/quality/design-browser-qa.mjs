@@ -140,6 +140,20 @@ try {
   await page.keyboard.press('Enter');
   assert(await page.locator('#surface').evaluate((element) => element === document.activeElement));
   await page.locator('nav').getByRole('button', { name: 'Search', exact: true }).click();
+  await page.getByLabel('Categories', { exact: true }).selectOption('camp');
+  await page.locator('#results button').first().click();
+  await page.getByRole('button', { name: 'Bookmark Pine Lake Camp' }).click();
+  await page.locator('nav [data-section="saved"]').click();
+  await page.locator('[data-tab="places"]').click();
+  await page.getByRole('button', { name: /Pine Lake Camp/ }).click();
+  assert.match(await page.locator('.place-panel h2').innerText(), /Pine Lake Camp/);
+  await page.locator('[data-marker="land-preserve"]').click();
+  await page.locator('#place-details').click();
+  assert.match(await page.locator('#selected-detail').innerText(), /Fixture Preserve/);
+  await scan('Land details');
+  await page.locator('#close-place').click();
+  await page.locator('nav [data-section="search"]').click();
+  await page.getByLabel('Categories', { exact: true }).selectOption('all');
   await page.getByLabel('Place or trail name').fill('no-match');
   assert.match(await page.locator('#results').innerText(), /Nothing here yet/);
   await page.getByLabel('Place or trail name').fill('Hemlock');
@@ -161,6 +175,8 @@ try {
   await page.getByRole('button', { name: 'Start recording', exact: true }).click();
   assert.match(await page.locator('#action-status').innerText(), /unavailable/);
   await page.locator('nav').getByRole('button', { name: 'Saved', exact: true }).click();
+  assert.match(await page.locator('#surface').innerText(), /Pine Lake Camp/);
+  await page.locator('[data-tab="hikes"]').click();
   assert.match(await page.locator('#surface').innerText(), /Saved on your device/);
   await settingsPage('advanced');
   for (const state of ['closure', 'private-unavailable', 'rights-excluded', 'checkpoint-error']) {

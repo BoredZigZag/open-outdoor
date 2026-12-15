@@ -32,9 +32,15 @@ it('uses visible imported or selected state geometry before bundled profiles', (
     visible: true,
     collection: { features: [{ id: feature.id, geometry: other }] },
   } as ImportedMapDataset;
-  expect(mapHikeRoute(feature, [dataset], null, bundle, bundle.sourceSha256)?.start).toEqual([
-    -75, 43,
-  ]);
+  const later = {
+    visible: true,
+    get collection(): never {
+      throw new Error('unnecessary dataset scan');
+    },
+  } as ImportedMapDataset;
+  expect(mapHikeRoute(feature, [dataset, later], null, bundle, bundle.sourceSha256)?.start).toEqual(
+    [-75, 43],
+  );
   expect(
     mapHikeRoute(feature, [{ ...dataset, visible: false }], null, bundle, bundle.sourceSha256),
   ).toBe(route);

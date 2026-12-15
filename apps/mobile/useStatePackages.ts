@@ -19,20 +19,23 @@ interface StateDetail {
 }
 const emptyResults: OutdoorFeatureSummary[] = [];
 
-export function useStatePackages(query: string, filter: OutdoorPlaceFilter = 'all') {
+export function useStatePackages(rawQuery: string, filter: OutdoorPlaceFilter = 'all') {
   const [packages, setPackages] = useState<InstalledStatePackage[]>([]);
   const [searchResult, setSearchResult] = useState<{
     query: string;
     filter: OutdoorPlaceFilter;
     packages: readonly InstalledStatePackage[];
     features: OutdoorFeatureSummary[];
+    failed: boolean;
   } | null>(null);
-  const results =
+  const query = rawQuery.trim();
+  const currentSearch =
     searchResult?.query === query &&
     searchResult.filter === filter &&
     searchResult.packages === packages
-      ? searchResult.features
-      : emptyResults;
+      ? searchResult
+      : null;
+  const results = currentSearch?.features ?? emptyResults;
   const [detail, setDetail] = useState<StateDetail | null>(null);
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -135,25 +138,36 @@ export function useStatePackages(query: string, filter: OutdoorPlaceFilter = 'al
     };
   }, []);
 
+  const canSearch =
+    ready && !!query && packages.some((entry) => entry.visible && !entry.integrityError);
   useEffect(() => {
     let cancelled = false;
-    if (!ready || !query.trim()) return;
+    if (!canSearch || currentSearch) return;
     const timer = setTimeout(() => {
       void nativeSpikes
         .searchStatePackages(query, filter)
         .then((payload) => {
-          if (!cancelled)
-            setSearchResult({ query, filter, packages, features: JSON.parse(payload) });
+          if (cancelled) return;
+          const features = JSON.parse(payload);
+          if (!Array.isArray(features)) throw new Error('Invalid search results');
+          setSearchResult({ query, filter, packages, features, failed: false });
         })
-        .catch((error: unknown) => {
-          if (!cancelled) setStatus(`State search failed: ${String(error)}`);
+        .catch(() => {
+          if (!cancelled)
+            setSearchResult({
+              query,
+              filter,
+              packages,
+              features: emptyResults,
+              failed: true,
+            });
         });
     }, 180);
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [query, filter, ready, packages]);
+  }, [query, filter, canSearch, packages, currentSearch]);
 
   async function select(id: string): Promise<OutdoorFeatureSummary | null> {
     const request = ++detailRequest.current;
@@ -168,7 +182,10 @@ export function useStatePackages(query: string, filter: OutdoorPlaceFilter = 'al
         );
       return next?.summary ?? null;
     } catch (error) {
-      if (mounted.current) setStatus(`Feature details failed: ${String(error)}`);
+      if (mounted.current && request === detailRequest.current) {
+        setDetail(null);
+        setStatus(`Feature details failed: ${String(error)}`);
+      }
       return null;
     }
   }
@@ -335,6 +352,9 @@ export function useStatePackages(query: string, filter: OutdoorPlaceFilter = 'al
   return {
     packages,
     results,
+    searching: canSearch && !currentSearch,
+    searchFailed: currentSearch?.failed ?? false,
+    retrySearch: () => setSearchResult(null),
     detail,
     ready,
     busy,

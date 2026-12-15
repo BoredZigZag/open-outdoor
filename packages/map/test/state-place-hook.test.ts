@@ -81,6 +81,28 @@ it('ignores late viewport queries and immediately drops points from hidden packa
   expect(native.statePackagePlaces).toHaveBeenCalledTimes(1);
 });
 
+it('reuses a completed viewport when reopening the map and retries failed bounds', async () => {
+  native.statePackagePlaces.mockResolvedValueOnce('{"features":[{"id":"here"}],"limited":false}');
+  await mount();
+  await query();
+  await act(async () => root.update(createElement(Harness, { view: { ...viewport, zoom: 8 } })));
+  await act(async () =>
+    root.update(createElement(Harness, { view: { ...viewport, bounds: [...viewport.bounds] } })),
+  );
+  await query();
+  expect(native.statePackagePlaces).toHaveBeenCalledTimes(1);
+  expect(service.features[0]?.id).toBe('here');
+  const other: StatePlaceViewport = { ...viewport, bounds: [-75, 41, -73, 43] };
+  native.statePackagePlaces.mockRejectedValueOnce(new Error('Unavailable'));
+  await act(async () => root.update(createElement(Harness, { view: other })));
+  await query();
+  expect(service.error).toContain('could not load');
+  await act(async () => root.update(createElement(Harness, { view: { ...other } })));
+  await query();
+  expect(native.statePackagePlaces).toHaveBeenCalledTimes(3);
+  expect(service.error).toBe('');
+});
+
 it('retains precise points during a pan and reports a bounded-result limit', async () => {
   native.statePackagePlaces.mockResolvedValueOnce('{"features":[{"id":"first"}],"limited":false}');
   await mount();

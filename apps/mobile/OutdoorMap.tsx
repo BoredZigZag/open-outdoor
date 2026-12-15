@@ -18,7 +18,6 @@ import {
 
 import {
   ActionSheetIOS,
-  Alert,
   Linking,
   Platform,
   Pressable,
@@ -62,6 +61,7 @@ import {
   statePackageMapStyle,
   withStatePackageLayers,
   type OutdoorBaseMapStyle,
+  type OutdoorFeature,
   type OutdoorFeatureIndex,
   type OutdoorFeatureSummary,
   type OutdoorMapAdapter,
@@ -70,6 +70,7 @@ import {
 } from '@open-outdoor/map';
 
 import {
+  palettes,
   ioverlanderCategoryDefinition,
   ioverlanderCategoryDefinitions,
   type IoverlanderCategory,
@@ -89,6 +90,14 @@ import {
   usePalette,
 } from './ProductComponents';
 import { ProductSheet } from './ProductSheet';
+import {
+  describePlace,
+  PlaceHeading,
+  PlaceBookmark,
+  VisitorSummary,
+  AccessNotice,
+} from './PlacePresentation';
+import { FieldArt } from './FieldArt';
 import { PlaceNote } from './PlaceNote';
 
 import worldOverviewAsset from '../../packages/map/src/assets/world-overview-z6.pmtiles';
@@ -190,7 +199,7 @@ function MapSelect<Value extends string>({
   const selected = options.find((option) => option.value === value)!;
 
   return (
-    <View style={{ flex: 1, minWidth: 130 }}>
+    <View style={{ flexGrow: 1, flexBasis: '100%', minWidth: 130 }}>
       <Pressable
         accessibilityLabel={label}
 
@@ -350,11 +359,9 @@ function MapZoomButton({
 
         height: 52,
 
-        borderRadius: 14,
-
-        borderWidth: 2,
-
-        borderColor: palette.border,
+        borderRadius: 26,
+        borderWidth: 1,
+        borderColor: palette.rule,
 
         backgroundColor: pressed ? palette.selected : palette.surface,
 
@@ -410,7 +417,7 @@ function PlaceKey({
           justifyContent: 'center',
         }}
       >
-        <Text style={{ color: palette.surface, fontSize: 12, fontWeight: '800' }}>{symbol}</Text>
+        <Text style={{ color: '#ffffff', fontSize: 12, fontWeight: '800' }}>{symbol}</Text>
       </View>
 
       <Text style={{ color: palette.text, fontSize: 14 }}>{label}</Text>
@@ -494,9 +501,9 @@ export function OutdoorMap({
         'offline-basemap',
         {
           ...namedFlavor(
-            palette.background === '#f5f4ec'
+            palette === palettes.light
               ? 'light'
-              : palette.background === '#000000'
+              : palette === palettes['high-contrast']
                 ? 'black'
                 : 'dark',
           ),
@@ -577,64 +584,45 @@ export function OutdoorMap({
     selectionRequest.current++;
   }, [state.selectedFeatureId, statePackages.packages]);
 
-  const featureIndex = useMemo<OutdoorFeatureIndex>(
-    () => ({
-      schemaVersion: 1,
-
-      features: mergeStateSummaries(
-        [
-          ...bundledFeatures,
-
-          ...imports.datasets
-
-            .filter((dataset) => dataset.visible)
-
-            .flatMap((dataset) => dataset.index.features),
-        ],
-        [
-          ...statePlaces.features,
-          ...statePackages.results,
-          ...(statePackages.detail ? [statePackages.detail.summary] : []),
-        ],
-      ),
-    }),
-
-    [
-      bundledFeatures,
-      imports.datasets,
-      statePlaces.features,
-      statePackages.results,
-      statePackages.detail,
-    ],
+  // Imported catalogs can be large and do not change when the map pans.
+  const localById = useMemo(() => {
+    const entries = new Map<string, OutdoorFeatureSummary>();
+    for (const feature of bundledFeatures) entries.set(feature.id, feature);
+    for (const dataset of imports.datasets) {
+      if (!dataset.visible) continue;
+      for (const feature of dataset.index.features) entries.set(feature.id, feature);
+    }
+    return entries;
+  }, [bundledFeatures, imports.datasets]);
+  const localIndex = useMemo<OutdoorFeatureIndex>(
+    () => ({ schemaVersion: 1, features: [...localById.values()] }),
+    [localById],
   );
+  const stateById = useMemo(() => {
+    const entries = new Map(statePlaces.features.map((feature) => [feature.id, feature]));
+    for (const feature of statePackages.results) entries.set(feature.id, feature);
+    if (statePackages.detail)
+      entries.set(statePackages.detail.summary.id, statePackages.detail.summary);
+    return entries;
+  }, [statePlaces.features, statePackages.results, statePackages.detail]);
+  function featureFor(id: unknown) {
+    return typeof id === 'string' ? (stateById.get(id) ?? localById.get(id)) : undefined;
+  }
 
-  const importedData = useMemo(
-    () => ({
-      type: 'FeatureCollection' as const,
-
-      features: imports.datasets
-
-        .filter((dataset) => dataset.visible)
-
-        .flatMap((dataset) => dataset.collection.features)
-
-        .map((feature) => ({
-          ...feature,
-
-          properties: {
-            id: feature.id,
-
-            kind: feature.properties.kind,
-
-            name: feature.properties.name,
-
-            category: feature.properties.category,
-          },
-        })),
-    }),
-
-    [imports.datasets],
-  );
+  const importedData = useMemo(() => {
+    // Point geometry is already supplied by the clustered place source.
+    const features: (Omit<OutdoorFeature, 'properties'> & {
+      properties: Pick<OutdoorFeature['properties'], 'id' | 'kind'>;
+    })[] = [];
+    for (const dataset of imports.datasets) {
+      if (!dataset.visible) continue;
+      for (const { id, geometry, properties } of dataset.collection.features) {
+        if (geometry.type === 'Point') continue;
+        features.push({ type: 'Feature', id, geometry, properties: { id, kind: properties.kind } });
+      }
+    }
+    return { type: 'FeatureCollection' as const, features };
+  }, [imports.datasets]);
 
   const [markerDensity, setMarkerDensity] = useState<OutdoorMarkerDensity>('automatic');
 
@@ -669,10 +657,10 @@ export function OutdoorMap({
     [statePackages.packages, placeFilter, state.selectedFeatureId, markerDensity, precisePlaceIds],
   );
 
-  const mapStyle = useMemo(() => {
+  const baseMapStyle = useMemo(() => {
     if (!outdoorDataUri || !worldOverviewUri || !regionalOverviewUri || !offlineFontUri)
       return null;
-    const base = createOutdoorMapStyle(
+    return createOutdoorMapStyle(
       outdoorDataUri,
       createTieredOfflineVectorBasemapStyle({
         worldArchiveUri: worldOverviewUri,
@@ -686,17 +674,22 @@ export function OutdoorMap({
       }),
       { includePlaces: false, excludedFeatureIds: excludedBundledIds },
     );
-    return withStatePackageLayers(base, stateMap) as unknown as StyleSpecification;
   }, [
     offlineFontUri,
     outdoorDataUri,
     regionalOverviewUri,
     worldOverviewUri,
-    stateMap,
     excludedBundledIds,
     useRegionalDetail,
     offlineCartography,
   ]);
+  const mapStyle = useMemo(
+    () =>
+      baseMapStyle
+        ? (withStatePackageLayers(baseMapStyle, stateMap) as unknown as StyleSpecification)
+        : null,
+    [baseMapStyle, stateMap],
+  );
 
   const [showSourceDetails, setShowSourceDetails] = useState(false);
   const firstMapLabelId = mapStyle?.layers.find((layer) => layer.type === 'symbol')?.id;
@@ -704,7 +697,7 @@ export function OutdoorMap({
   const [sourceLinkStatus, setSourceLinkStatus] = useState('');
 
   const selected =
-    featureIndex.features.find((feature) => feature.id === state.selectedFeatureId) ??
+    featureFor(state.selectedFeatureId) ??
     (selectedState.current?.feature.id === state.selectedFeatureId &&
     selectedState.current.packages === statePackages.packages
       ? selectedState.current.feature
@@ -768,9 +761,7 @@ export function OutdoorMap({
     moveCameraTo([...bounds]);
   }
 
-  const capturePlan = captured?.plannedFeatureId
-    ? featureIndex.features.find((feature) => feature.id === captured.plannedFeatureId)
-    : null;
+  const capturePlan = featureFor(captured?.plannedFeatureId);
 
   const hikeMarkers = useMemo(
     () => ({
@@ -839,7 +830,12 @@ export function OutdoorMap({
   }, [selected?.id]);
 
   useEffect(() => {
-    if (state.selectedFeatureId === null || selected !== null || !statePackages.ready) return;
+    if (state.selectedFeatureId === null || selected !== null) return;
+    if (state.selectedFeatureId.startsWith('import:')) {
+      if (imports.ready) adapter.setSelectedFeature(null);
+      return;
+    }
+    if (!statePackages.ready) return;
     let cancelled = false;
     void statePackages.select(state.selectedFeatureId).then((summary) => {
       if (cancelled) return;
@@ -883,58 +879,67 @@ export function OutdoorMap({
 
   const [directionsStatus, setDirectionsStatus] = useState('');
 
-  const placeData = useMemo(
-    () =>
-      createOutdoorPlaceCollection(
-        {
-          schemaVersion: 1,
-          features: mergeStateSummaries(
-            [
-              ...bundledFeatures,
-              ...imports.datasets
-                .filter((entry) => entry.visible)
-                .flatMap((entry) => entry.index.features),
-            ],
-            precisePlaces,
-          ),
-        },
-        placeFilter,
-      ),
-
-    [bundledFeatures, imports.datasets, placeFilter, precisePlaces],
+  const localPlaces = useMemo(
+    () => createOutdoorPlaceCollection(localIndex, placeFilter),
+    [localIndex, placeFilter],
   );
+  const placeData = useMemo(() => {
+    if (!precisePlaces.length) return localPlaces;
+    const precise = createOutdoorPlaceCollection(
+      { schemaVersion: 1, features: precisePlaces },
+      placeFilter,
+    );
+    if (!localPlaces.features.length) return precise;
+    const replaced = new Set(precisePlaceIds);
+    return {
+      type: 'FeatureCollection' as const,
+      features: localPlaces.features
+        .filter((feature) => !replaced.has(feature.id))
+        .concat(precise.features),
+    };
+  }, [localPlaces, placeFilter, precisePlaces, precisePlaceIds]);
 
   const placeLayers = useMemo(() => createOutdoorPlaceLayerStyles(markerDensity), [markerDensity]);
+  const selectionData = useMemo(() => {
+    const empty = { type: 'FeatureCollection' as const, features: [] };
+    if (selected?.properties.kind !== 'poi') return empty;
+    const imported = selected.id.startsWith('import:') && localById.get(selected.id) === selected;
+    const marker = placeData.features.find((feature) => feature.id === selected.id);
+    // A selected import retains its solid marker even when its category is filtered out.
+    if (!marker && !imported) return empty;
+    return {
+      type: 'FeatureCollection' as const,
+      features: [
+        {
+          type: 'Feature' as const,
+          properties: { imported, highlighted: !!marker },
+          geometry: marker?.geometry ?? {
+            type: 'Point' as const,
+            coordinates: selected.bounds.slice(0, 2),
+          },
+        },
+      ],
+    };
+  }, [placeData, selected, localById]);
 
   const densityConfig = outdoorMarkerDensityConfig[markerDensity];
 
   const legendCategories: readonly IoverlanderCategory[] =
-    placeFilter === 'all'
-      ? [
-          'campsite',
+    placeFilter === 'all' ? ioverlanderCategoryDefinitions.map((d) => d.id) : [placeFilter];
 
-          'informal_campsite',
-
-          'wild_campsite',
-
-          'shorterm_parking',
-
-          'water',
-
-          'warning',
-
-          'other',
-        ]
-      : [placeFilter];
-
+  const localResults = useMemo(
+    () =>
+      section === 'search' && visible
+        ? searchOutdoorFeatureIndex(localIndex, query, 30, placeFilter)
+        : [],
+    [section, visible, localIndex, query, placeFilter],
+  );
   const results = useMemo(
     () =>
-      mergeStateSummaries(
-        searchOutdoorFeatureIndex(featureIndex, query, 30, placeFilter),
-        statePackages.results,
-      ).slice(0, 30),
-
-    [featureIndex, query, placeFilter, statePackages.results],
+      section === 'search' && visible
+        ? mergeStateSummaries(localResults, statePackages.results).slice(0, 30)
+        : [],
+    [section, visible, localResults, statePackages.results],
   );
 
   const track = useMemo(
@@ -978,13 +983,12 @@ export function OutdoorMap({
   }, [selected?.id]);
 
   function select(feature: OutdoorFeatureSummary) {
-    if (
-      statePlaces.features.some((entry) => entry.id === feature.id) ||
-      statePackages.results.some((entry) => entry.id === feature.id) ||
-      statePackages.detail?.summary.id === feature.id
-    )
+    if (stateById.has(feature.id))
       selectedState.current = { feature, packages: statePackages.packages };
-    if (statePackages.ready) void statePackages.select(feature.id);
+    if (feature.id.startsWith('import:')) {
+      selectedState.current = null;
+      statePackages.clearSelection();
+    } else if (statePackages.ready) void statePackages.select(feature.id);
     setSelected(feature);
 
     moveCameraTo(feature.bounds, 15);
@@ -1141,11 +1145,34 @@ export function OutdoorMap({
               padding: 14,
               borderWidth: 1,
               borderColor: palette.border,
-              borderRadius: 14,
+              borderRadius: 26,
               fontSize: 17,
             }}
           />
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>
+            {(
+              [
+                ['all', 'All'],
+                ['campsite', 'Campsites'],
+                ['wild_campsite', 'Wild'],
+                ['water', 'Water'],
+              ] as const
+            ).map(([value, label]) => (
+              <ProductButton
+                key={value}
+                variant="segment"
+                label={label}
+                hint="Filter the map and search results"
+                selected={placeFilter === value}
+                onPress={() => {
+                  setPlaceFilter(value);
+                  setSelected(null);
+                }}
+              />
+            ))}
+          </View>
           <ProductButton
+            icon="filter"
             label={
               placeFilterOptions.find((item) => item.value === placeFilter)?.label ?? 'All places'
             }
@@ -1163,25 +1190,50 @@ export function OutdoorMap({
               />
             </View>
           ) : null}
-          {query.trim() ? (
+          {!query.trim() && !noCatalogs ? <FieldArt scene="dawn" height={180} /> : null}
+          {statePackages.searchFailed ? (
+            <View style={{ gap: 8 }}>
+              <Text accessibilityLiveRegion="polite">
+                Could not search installed state maps. Results may be incomplete.
+              </Text>
+              <ProductButton
+                label="Retry search"
+                hint="Search the installed state maps again"
+                onPress={statePackages.retrySearch}
+              />
+            </View>
+          ) : statePackages.searching ? (
+            <Text accessibilityLiveRegion="polite" style={{ color: palette.muted }}>
+              Searching installed maps…
+            </Text>
+          ) : query.trim() && !noCatalogs ? (
             <Text accessibilityLiveRegion="polite" style={{ color: palette.muted, fontSize: 14 }}>
               {results.length}
               {results.length === 30 ? '+' : ''} results
             </Text>
           ) : null}
-          {results.slice(0, 30).map((feature) => (
-            <ProductRow
-              key={feature.id}
-              title={feature.properties.name}
-              subtitle={`${feature.properties.kind} · ${feature.properties.origin === 'private-catalog' ? 'Private' : 'Public'}`}
-              icon={feature.properties.kind === 'trail' ? 'explore' : 'saved'}
-              onPress={() => {
-                select(feature);
-                onOpenExplore();
-              }}
-            />
-          ))}
-          {!noCatalogs && query.trim() && results.length === 0 ? (
+          {results.map((feature) => {
+            const presentation = describePlace(feature.properties);
+            const origin = feature.properties.origin;
+            return (
+              <ProductRow
+                key={feature.id}
+                scene={presentation.scene}
+                title={feature.properties.name}
+                subtitle={`${presentation.label} · ${origin === 'private-catalog' ? 'Private' : origin === 'public-catalog' ? 'Public' : 'Origin unknown'}`}
+                icon={presentation.icon}
+                onPress={() => {
+                  select(feature);
+                  onOpenExplore();
+                }}
+              />
+            );
+          })}
+          {!noCatalogs &&
+          !statePackages.searching &&
+          !statePackages.searchFailed &&
+          query.trim() &&
+          results.length === 0 ? (
             <View style={{ paddingVertical: 32, gap: 16 }}>
               <Text style={{ fontSize: 23 }}>No matches</Text>
               <Text>Try another name or category.</Text>
@@ -1243,7 +1295,7 @@ export function OutdoorMap({
                     const id = features.find((feature) => feature.properties?.kind !== 'boundary')
                       ?.properties?.id;
 
-                    const feature = featureIndex.features.find((candidate) => candidate.id === id);
+                    const feature = featureFor(id);
 
                     if (feature) select(feature);
                     else if (typeof id === 'string' && statePackages.ready)
@@ -1342,7 +1394,7 @@ export function OutdoorMap({
 
                   const id = properties?.id;
 
-                  const feature = featureIndex.features.find((candidate) => candidate.id === id);
+                  const feature = featureFor(id);
 
                   if (feature) select(feature);
                 }}
@@ -1386,28 +1438,14 @@ export function OutdoorMap({
 
                   filter={['==', ['get', 'id'], selected?.id ?? '__none__']}
 
-                  paint={{ 'line-color': palette.route, 'line-width': 5, 'line-dasharray': [2, 1] }}
-                />
-
-                <Layer
-                  id="imported-selection-point"
-
-                  type="circle"
-
-                  filter={[
-                    'all',
-                    ['==', ['geometry-type'], 'Point'],
-                    ['==', ['get', 'id'], selected?.id ?? '__none__'],
-                  ]}
-
                   paint={{
-                    'circle-color': palette.route,
-
-                    'circle-radius': 13,
-
-                    'circle-stroke-color': palette.surface,
-
-                    'circle-stroke-width': 3,
+                    'line-color':
+                      selected?.properties.kind === 'land' ||
+                      selected?.properties.kind === 'boundary'
+                        ? palette.accent
+                        : palette.route,
+                    'line-width': 4,
+                    'line-dasharray': [3, 1.5],
                   }}
                 />
               </GeoJSONSource>
@@ -1426,7 +1464,14 @@ export function OutdoorMap({
                   ['==', ['get', 'id'], selected?.id ?? '__none__'],
                 ]}
 
-                paint={{ 'line-color': palette.route, 'line-width': 5, 'line-dasharray': [2, 1] }}
+                paint={{
+                  'line-color':
+                    selected?.properties.kind === 'land' || selected?.properties.kind === 'boundary'
+                      ? palette.accent
+                      : palette.route,
+                  'line-width': 4,
+                  'line-dasharray': [3, 1.5],
+                }}
               />
 
               <GeoJSONSource id="hike-markers" data={hikeMarkers}>
@@ -1496,20 +1541,26 @@ export function OutdoorMap({
                 }}
               />
 
-              <GeoJSONSource
-                id="precise-place-selection"
-                data={{
-                  type: 'FeatureCollection',
-                  features: placeData.features.filter((feature) => feature.id === selected?.id),
-                }}
-              >
+              <GeoJSONSource id="precise-place-selection" data={selectionData}>
                 <Layer
-                  id="precise-place-highlight"
+                  id="imported-selection-point"
                   type="circle"
+                  filter={['==', ['get', 'imported'], true]}
                   paint={{
                     'circle-color': palette.route,
                     'circle-radius': 13,
                     'circle-stroke-color': palette.surface,
+                    'circle-stroke-width': 3,
+                  }}
+                />
+                <Layer
+                  id="precise-place-highlight"
+                  type="circle"
+                  filter={['==', ['get', 'highlighted'], true]}
+                  paint={{
+                    'circle-color': 'transparent',
+                    'circle-radius': 18,
+                    'circle-stroke-color': palette.route,
                     'circle-stroke-width': 3,
                   }}
                 />
@@ -1521,7 +1572,7 @@ export function OutdoorMap({
 
                   type="line"
 
-                  paint={{ 'line-color': palette.accent, 'line-width': 4 }}
+                  paint={{ 'line-color': palette.route, 'line-width': 4 }}
                 />
               </GeoJSONSource>
 
@@ -1532,7 +1583,7 @@ export function OutdoorMap({
                   type="circle"
 
                   paint={{
-                    'circle-color': palette.accent,
+                    'circle-color': palette.route,
 
                     'circle-radius': 10,
 
@@ -1620,6 +1671,7 @@ export function OutdoorMap({
             <View style={{ flexDirection: 'row', gap: 10 }}>
               <View style={{ flex: 1 }}>
                 <ProductButton
+                  variant="floating"
                   label="Find a place"
                   hint="Search installed maps"
                   icon="search"
@@ -1630,6 +1682,7 @@ export function OutdoorMap({
             </View>
             {fontScale > 1.4 || width < 360 ? (
               <ProductButton
+                icon="layers"
                 label="Map tools"
                 hint="Categories, layers and marker detail"
                 onPress={() => setSheet('tools')}
@@ -1645,6 +1698,7 @@ export function OutdoorMap({
                   }}
                 />
                 <ProductButton
+                  icon="layers"
                   label="Layers"
                   hint="Show or hide installed public packages and private data"
                   onPress={onOpenMaps}
@@ -1663,17 +1717,40 @@ export function OutdoorMap({
           <View
             style={{
               position: 'absolute',
-              bottom: 12,
-              left: 16,
-              right: width >= 800 ? width * 0.56 : 16,
+              bottom: width >= 800 ? 16 : 0,
+              left: width >= 800 ? 16 : 0,
+              right: width >= 800 ? width * 0.56 : 0,
               maxHeight: height * 0.5,
-              borderRadius: 26,
-              backgroundColor: palette.surface,
-              borderWidth: palette.background === '#000000' ? 1 : 0,
+              borderTopLeftRadius: 30,
+              borderTopRightRadius: 30,
+              borderBottomLeftRadius: width >= 800 ? 24 : 0,
+              borderBottomRightRadius: width >= 800 ? 24 : 0,
+              shadowColor: '#0b3026',
+              shadowOpacity: 0.15,
+              shadowRadius: 12,
+              shadowOffset: { width: 0, height: -2 },
+              backgroundColor: palette.background,
+              borderWidth: palette === palettes['high-contrast'] ? 1 : 0,
               borderColor: palette.border,
             }}
           >
-            <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
+            <ScrollView
+              contentContainerStyle={{
+                paddingHorizontal: 22,
+                paddingTop: 10,
+                paddingBottom: 18,
+                gap: 10,
+              }}
+            >
+              <View
+                style={{
+                  alignSelf: 'center',
+                  width: 42,
+                  height: 5,
+                  borderRadius: 4,
+                  backgroundColor: palette.rule,
+                }}
+              />
               {failed || assetError || !loaded ? (
                 <Text
                   accessibilityLiveRegion="polite"
@@ -1706,8 +1783,15 @@ export function OutdoorMap({
               {selected ? (
                 <>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                    <OriginBadge origin={selected.properties.origin ?? 'unknown'} />
-                    <View style={{ flex: 1 }} />
+                    <View style={{ flex: 1, gap: 5 }}>
+                      <PlaceHeading place={selected.properties} />
+                      <OriginBadge origin={selected.properties.origin ?? 'unknown'} />
+                    </View>
+                    <PlaceBookmark
+                      key={selected.id}
+                      place={{ id: selected.id, name: selected.properties.name }}
+                      service={placeJournal}
+                    />
                     <ProductIconButton
                       label="Close place"
                       icon="close"
@@ -1717,23 +1801,27 @@ export function OutdoorMap({
                   <Text
                     accessibilityRole="header"
                     style={{
-                      fontSize: 23,
+                      fontSize: 31,
+                      letterSpacing: -0.8,
+                      lineHeight: 37,
                       fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
                     }}
                   >
                     {selected.properties.name}
                   </Text>
-                  <Text style={{ color: palette.caution, fontSize: 14 }}>
-                    {selected.properties.publicUse || 'Access unknown'}
-                  </Text>
+                  <AccessNotice place={selected.properties} />
                   <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                     <ProductButton
+                      variant="inline"
+                      icon="map"
                       label="Details"
                       hint="Read place information and source evidence"
                       primary
                       onPress={() => setSheet('detail')}
                     />
                     <ProductButton
+                      variant="inline"
+                      icon="directions"
                       label="Directions"
                       hint="Choose an installed maps app"
                       disabled={selected.properties.navigationAllowed === false}
@@ -1799,7 +1887,22 @@ export function OutdoorMap({
       >
         {sheet === 'detail' && selected && (
           <View style={{ gap: 16 }}>
-            <OriginBadge origin={selected.properties.origin ?? 'unknown'} />
+            <VisitorSummary place={selected.properties} />
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+              }}
+            >
+              <OriginBadge origin={selected.properties.origin ?? 'unknown'} />
+              <PlaceBookmark
+                key={selected.id}
+                place={{ id: selected.id, name: selected.properties.name }}
+                service={placeJournal}
+              />
+            </View>
             <Text>
               {selected.properties.kind} ·{' '}
               {selected.properties.unit || selected.properties.category}
@@ -1821,7 +1924,25 @@ export function OutdoorMap({
               />
             ) : null}
 
-            <ProductDisclosure title="Place information">
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+              <ProductButton
+                label="Directions"
+                icon="directions"
+                primary
+                variant="inline"
+                hint="Choose an installed maps app to route to the selected destination"
+                disabled={selected.properties.navigationAllowed === false}
+                onPress={chooseDirectionsApp}
+              />
+              <ProductButton
+                label="My note"
+                hint="Open private notes and check-ins"
+                icon="note"
+                variant="inline"
+                onPress={() => setSheet('note')}
+              />
+            </View>
+            <ProductDisclosure title="Place information" initiallyOpen>
               <Text accessibilityRole="header" style={{ fontWeight: '700' }}>
                 {selectedProperties?.communityDescription ? 'Community description' : 'Description'}
               </Text>
@@ -1864,12 +1985,6 @@ export function OutdoorMap({
                 </View>
               ) : null}
             </ProductDisclosure>
-            <Text>
-              Access note:{' '}
-              {selectedProperties?.publicUse ||
-                'Current access and camping status are unverified; check the managing agency.'}
-            </Text>
-
             {selectedProperties?.dataAttribution ? (
               <Text>Data credit: {selectedProperties.dataAttribution}</Text>
             ) : null}
@@ -1909,6 +2024,7 @@ export function OutdoorMap({
             </Text>
 
             <ProductButton
+              icon="layers"
               label={showSourceDetails ? 'Hide sources' : 'Source details'}
 
               hint="Show the dataset source, classification and geographic bounds"
@@ -1937,16 +2053,6 @@ export function OutdoorMap({
               </View>
             ) : null}
 
-            <ProductButton
-              label={'Directions'}
-
-              hint="Choose an installed maps app to route to the selected destination"
-
-              disabled={selected.properties.navigationAllowed === false}
-
-              onPress={chooseDirectionsApp}
-            />
-
             <Text style={{ color: palette.muted }}>
               Destination:{' '}
               {outdoorDirectionsCoordinateText(
@@ -1964,7 +2070,7 @@ export function OutdoorMap({
               <Text accessibilityLiveRegion="polite">{directionsStatus}</Text>
             ) : null}
 
-            <ProductDisclosure title="Community check-ins">
+            <ProductDisclosure title="Community check-ins" icon="note">
               {selected.properties.sourceId === 'private-ioverlander' ||
               (selectedProperties?.communityCheckIns?.length ?? 0) > 0 ? (
                 <View style={{ gap: 8 }}>
@@ -2000,7 +2106,9 @@ export function OutdoorMap({
                     verify current conditions and access.
                   </Text>
                 </View>
-              ) : null}
+              ) : (
+                <Text>No community check-ins available.</Text>
+              )}
             </ProductDisclosure>
             <ProductRow
               title="My note"
@@ -2210,6 +2318,7 @@ export function OutdoorMap({
             </View>
 
             <ProductButton
+              icon="layers"
               label="Layers"
               hint="Manage installed maps"
               onPress={() => {
@@ -2218,6 +2327,7 @@ export function OutdoorMap({
               }}
             />
             <ProductButton
+              icon="info"
               label="Legend"
               hint="Read map symbols and camping status"
               onPress={() => {
@@ -2225,6 +2335,7 @@ export function OutdoorMap({
               }}
             />
             <ProductButton
+              icon="location"
               label="Last recorded position"
               hint="Show the latest durable point without starting sensors"
               disabled={!last}
@@ -2272,9 +2383,52 @@ export function OutdoorMap({
               recorded position.
             </Text>
             {campingLegend.map((entry) => (
-              <Text key={entry.id}>
-                {entry.label}: {entry.explanation}
-              </Text>
+              <View
+                key={entry.id}
+                style={{
+                  flexDirection: 'row',
+                  gap: 12,
+                  paddingVertical: 12,
+                  borderTopWidth: 1,
+                  borderColor: palette.rule,
+                }}
+              >
+                <View
+                  style={{
+                    width: 38,
+                    height: 38,
+                    backgroundColor: entry.tone === 'caution' ? palette.warm : palette.selected,
+                    borderRadius: 19,
+                    justifyContent: 'center',
+                    alignItems: 'center',
+                  }}
+                  accessibilityElementsHidden
+                >
+                  <Text
+                    style={{
+                      fontWeight: '700',
+                      fontSize: 22,
+                      color: entry.tone === 'info' ? palette.accent : palette[entry.tone],
+                    }}
+                  >
+                    {
+                      {
+                        outline: '○',
+                        check: '✓',
+                        triangle: '△',
+                        square: '□',
+                        bar: '−',
+                        cross: '×',
+                        question: '?',
+                      }[entry.mark]
+                    }
+                  </Text>
+                </View>
+                <View style={{ flex: 1, gap: 4 }}>
+                  <Text style={{ fontWeight: '700' }}>{entry.label}</Text>
+                  <Text style={{ color: palette.muted }}>{entry.explanation}</Text>
+                </View>
+              </View>
             ))}
           </ProductCard>
         ) : null}

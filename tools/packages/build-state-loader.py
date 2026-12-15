@@ -26,10 +26,10 @@ from pmtiles.writer import Writer
 from pmtiles.reader import Reader
 from pmtiles.tile import Compression, TileType, zxy_to_tileid
 from pyproj import Transformer
-from shapely import make_valid
+from shapely import make_valid, transform
 from shapely.affinity import translate
 from shapely.geometry import box, shape
-from shapely.ops import transform, unary_union
+from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
 _compress = gzip.compress
@@ -85,17 +85,17 @@ def display_geometry(geometry):
         components = list(source.geoms) if hasattr(source, 'geoms') else [source]
         repaired = [part for component in components for part in dimension_parts(make_valid(component), dimension)]
         g = unary_union(repaired)
-    domain = box(-180, -85.05112878, 180, 85.05112878)
     if g.is_empty:
         return g
     w, s, e, n = g.bounds
     if w >= -180 and e <= 180 and s >= -85.05112878 and n <= 85.05112878:
         clipped = g
     else:
+        domain = box(-180, -85.05112878, 180, 85.05112878)
         pieces = [part for offset in (-360, 0, 360)
                   for part in dimension_parts(translate(g, xoff=offset).intersection(domain), dimension)]
         clipped = unary_union(pieces)
-    projected = transform(PROJECT, clipped)
+    projected = transform(clipped, PROJECT, interleaved=False)
     return projected if projected.is_valid else unary_union(dimension_parts(make_valid(projected), dimension))
 
 
@@ -124,7 +124,12 @@ def build_tiles(features, target, max_zoom=MAX_ZOOM):
             width = 2 * WORLD / (1 << z)
             ordinals = [i for i, f in enumerate(features) if z >= 8 or
                         f['properties']['kind'] in ('poi', 'land', 'boundary')]
-            simplified = [make_valid(geometries[i].simplify(width / 4096, preserve_topology=True)) for i in ordinals]
+            # Projected points are already valid and have no vertices to simplify.
+            simplified = [
+                geometries[i] if features[i]['geometry']['type'] == 'Point' else
+                make_valid(geometries[i].simplify(width / 4096, preserve_topology=True))
+                for i in ordinals
+            ]
             tree = STRtree(simplified)
             cells = set()
             components = [part for g in simplified for part in

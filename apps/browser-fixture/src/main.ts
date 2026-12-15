@@ -7,6 +7,7 @@ import {
   type Appearance,
   type FieldState,
   type AppSection,
+  type IconName,
 } from '@open-outdoor/shared';
 
 import { campingLegend, phase1OfflineMapFixture } from '@open-outdoor/map';
@@ -37,7 +38,62 @@ let selectedState: FieldState = 'offline';
 
 const route = phase1OfflineMapFixture.routes[0]!;
 
-const places = phase1OfflineMapFixture.features;
+interface Example {
+  id: string;
+  name: string;
+  kind: string;
+  label: string;
+  art: string;
+  glyph: IconName;
+  x: number;
+  y: number;
+}
+const [trailhead, preserve] = phase1OfflineMapFixture.features;
+const places: Example[] = [
+  {
+    id: 'camp',
+    name: 'Pine Lake Camp',
+    kind: 'camp',
+    label: 'Established campground',
+    art: 'camp',
+    glyph: 'tent',
+    x: 284,
+    y: 309,
+  },
+  { ...route, kind: 'trail', label: 'Loop trail', art: 'dawn', glyph: 'track', x: 170, y: 358 },
+  { ...preserve!, label: 'Conservation area', art: 'forest', glyph: 'tree', x: 163, y: 175 },
+  { ...trailhead!, label: 'Trailhead', art: 'autumn', glyph: 'pin', x: 107, y: 332 },
+  {
+    id: 'overlook',
+    name: 'Granite Peak',
+    kind: 'poi',
+    label: 'Viewpoint',
+    art: 'alpine',
+    glyph: 'compass',
+    x: 70,
+    y: 211,
+  },
+  {
+    id: 'spring',
+    name: 'Willow Spring',
+    kind: 'water',
+    label: 'Water source',
+    art: 'sunset',
+    glyph: 'water',
+    x: 269,
+    y: 181,
+  },
+];
+let selected = places[0]!;
+const bookmarks = new Set<string>();
+let savedTab = 'hikes';
+const cover = (place: Example) => `<div class="print ${place.art}" aria-hidden="true"></div>`;
+function bookmark(place: Example) {
+  return `<button class="icon-button" data-bookmark="${place.id}" aria-label="Bookmark ${escapeHtml(place.name)}" aria-pressed="${bookmarks.has(place.id)}">${icon('saved')}</button>`;
+}
+function row(place: Example) {
+  return `<li><button class="place-result" type="button" data-place="${place.id}">${cover(place)}<span><strong>${escapeHtml(place.name)}</strong><small>${place.label} · Public</small></span><span aria-hidden="true">›</span></button></li>`;
+}
 
 function applyAppearance(value: Appearance): void {
   appearance = value;
@@ -60,38 +116,47 @@ function applyAppearance(value: Appearance): void {
 }
 
 function mapPreview(): string {
-  const p = palettes[appearance];
-  return `<figure class="map"><figcaption>Illustrative map</figcaption><svg viewBox="0 0 390 700" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Synthetic land, water, dashed planned route and ringed location">
-    <rect width="390" height="700" fill="${p.land}"/><path d="M0 90L160 0 290 80 390 190 260 280 0 250Z" fill="${p.selected}"/><path d="M280 0H390V700H330L335 260 280 130Z" fill="${p.water}"/>
-    <g fill="none" stroke="${p.surface}" stroke-width="1" opacity=".7">${Array.from({ length: 14 }, (_, i) => `<path d="M-10 ${120 + i * 35}Q140 ${50 + i * 35} 250 ${100 + i * 35}T420 ${150 + i * 35}"/>`).join('')}</g>
-    <path d="M0 539L130 420 260 490 390 406" fill="none" stroke="${p.border}" stroke-width="2"/>
-    <path d="M55 497L112 329 174 371 221 245 259 189" fill="none" stroke="${p.surface}" stroke-width="7"/><path d="M55 497L112 329 174 371 221 245 259 189" fill="none" stroke="${p.route}" stroke-width="4" stroke-dasharray="12 7"/>
-    <circle cx="259" cy="189" r="7" fill="${p.route}" stroke="${p.surface}" stroke-width="3"/><circle cx="174" cy="371" r="11" fill="${p.surface}"/><circle cx="174" cy="371" r="6" fill="${p.location}"/>
-    <text x="34" y="165" font-size="11" font-weight="700" fill="${p.muted}">HEMLOCK PRESERVE</text><text x="294" y="225" font-size="11" fill="${p.muted}">Pine Lake</text></svg></figure>`;
+  const path =
+    'M110 374L99 355 105 341 98 327 108 315 94 299 99 282 117 270 128 254 120 240 127 222 149 219 163 204 180 207 201 194 219 199 228 181 250 181 267 202 285 211 282 229 289 240 283 257 265 261 252 282 251 301 239 314 218 320 212 339 196 342 182 361 160 357 147 369 129 365Z';
+  const zone =
+    'M39 187 71 160 124 149 147 165 181 128 232 135 269 160 314 149 348 205 331 235 350 263 311 302 291 348 235 357 209 383 158 369 105 383 89 347 44 322 63 273 32 243Z';
+  return `<figure class="map"><div class="plot">
+   <svg viewBox="0 0 390 480" role="img" aria-label="Illustrative preserve boundary, dashed loop trail and ringed location">
+   <path d="${zone}" fill="#16553725" stroke="var(--surface)" stroke-width="4"/>
+   <path d="${zone}" fill="none" stroke="var(--accent)" stroke-dasharray="8 3" stroke-width="2"/>
+   <path d="${path}" fill="none" stroke="var(--surface)" stroke-width="7"/>
+   <path d="${path}" fill="none" stroke="var(--route)" stroke-width="3.5" stroke-dasharray="9 6"/>
+   <circle cx="99" cy="282" r="19" fill="#639bff65"/><circle cx="99" cy="282" r="9" fill="var(--location)" stroke="var(--surface)" stroke-width="4"/>
+   <text x="174" y="301" transform="rotate(-47 174 301)">Pine Lake</text></svg>
+   ${places.map((p) => `<button class="marker ${p.kind}" style="left:${p.x / 3.9}%;top:${p.y / 4.8}%" data-marker="${p.id}" aria-pressed="${selected.id === p.id}" aria-label="${escapeHtml(p.name)}">${icon(p.glyph)}${p.id === 'camp' || p.kind === 'land' || p.id === 'overlook' ? '<span aria-hidden="true">' + escapeHtml(p.name) + '</span>' : ''}</button>`).join('')}
+   </div><figcaption>Illustrative map</figcaption></figure>`;
 }
 
 function legend(): string {
   return `<details class="card"><summary>Land and camping legend</summary><ul class="legend">${campingLegend.map((entry) => `<li><strong>${escapeHtml(entry.mark)} · ${escapeHtml(entry.label)}</strong><p>${escapeHtml(entry.explanation)}</p></li>`).join('')}</ul></details>`;
 }
 
-function resultDetail(name = route.name): string {
-  return detailCard({
-    name,
+function resultDetail(place: Example): string {
+  return (
+    cover(place) +
+    detailCard({
+      name: place.name,
 
-    origin: 'public-catalog',
+      origin: 'public-catalog',
 
-    source: 'Open Outdoor synthetic fixture',
+      source: 'Open Outdoor synthetic fixture',
 
-    coverage: 'Synthetic preserve only; not a field catalog',
+      coverage: 'Synthetic preserve only; not a field catalog',
 
-    freshness: 'Unknown — no live verification',
+      freshness: 'Unknown — no live verification',
 
-    restrictions: 'No verified access rules in this fixture',
+      restrictions: 'No verified access rules in this fixture',
 
-    uncertainty: 'Access unknown. Missing information is not permission.',
+      uncertainty: 'Access unknown. Missing information is not permission.',
 
-    provenance: 'Project-authored synthetic geometry, Apache-2.0',
-  });
+      provenance: 'Project-authored synthetic geometry, Apache-2.0',
+    })
+  );
 }
 
 let settingsOpen = false;
@@ -117,25 +182,32 @@ function surface(): string {
         .join(
           '',
         )}</select><div id="field-notice" role="status">${notice(selectedState)}</div>${catalog()}</details>`;
-    return `<div class="settings-list">${[
+    return `<div class="settings-list"><div class="print forest"></div>${[
       ['maps', 'Maps', 'Public packages and private data', 'folder'],
-      ['appearance', 'Appearance', 'Light · Dark · High contrast', 'settings'],
-      ['about', 'About and sources', 'Attribution and licenses', 'folder'],
+      ['appearance', 'Appearance', 'Light · Dark · High contrast', 'sun'],
+      ['about', 'About and sources', 'Attribution and licenses', 'info'],
       ['advanced', 'Advanced', 'Design preview and component library', 'settings'],
     ]
       .map(
         ([value, title, sub, glyph]) =>
-          `<button class="inventory-row" data-settings-page="${value}">${icon(glyph as 'folder' | 'settings')}<span><strong>${title}</strong><small>${sub}</small></span><span aria-hidden="true">›</span></button>`,
+          `<button class="inventory-row" data-settings-page="${value}">${icon(glyph as IconName)}<span><strong>${title}</strong><small>${sub}</small></span><span aria-hidden="true">›</span></button>`,
       )
       .join('')}</div>`;
   }
   if (section === 'explore')
-    return `<div class="explore-workspace">${mapPreview()}<div class="map-toolbar"><button data-section="search">${icon('search')}Find a place</button><button class="icon-button" id="settings" aria-label="Settings">${icon('settings')}</button></div><details class="map-tools"><summary>Map tools</summary>${legend()}</details><div class="place-panel"><span class="badge">Public</span><h2>${route.name}</h2><p class="access-preview">Access unknown</p><button id="place-details" class="primary-action">Details</button>${placeOpen ? `<div id="selected-detail">${resultDetail()}</div><button id="close-place">Close place</button>` : ''}</div><span class="map-attribution">Illustrative map</span></div>`;
+    return `<div class="explore-workspace"><div class="map-stage">${mapPreview()}<div class="map-toolbar"><button data-section="search">${icon('search')}Find a place</button><button class="icon-button" id="settings" aria-label="Settings">${icon('settings')}</button></div><details class="map-tools"><summary aria-label="Map tools">${icon('layers')}</summary>${legend()}</details></div>
+  <div class="place-panel"><div class="title-row"><div><div class="eyebrow">${icon(selected.glyph)} ${selected.label}</div><h2>${escapeHtml(selected.name)}</h2></div>${bookmark(selected)}</div>
+  <div class="access-preview"><span>${icon('info')} Access unknown</span>Public map</div>
+  <p>Check access rules with the managing agency.</p>
+  ${placeOpen ? `<button id="close-place">Close place</button><div id="selected-detail">${resultDetail(selected)}</div>` : `<button id="place-details" class="primary-action">${icon('map')}Details</button><div class="wide-only">${cover(selected)}${legend()}</div>`}
+  </div></div>`;
   if (section === 'search')
-    return `<section class="search-card"><label for="query">Place or trail name</label><div class="search-field">${icon('search')}<input type="search" id="query" value="${escapeHtml(searchText)}" autocomplete="off" placeholder="Find a place"></div><label for="kind">Categories</label><select id="kind"><option value="all">All places</option><option value="trail">Trails</option><option value="poi">Places</option><option value="land">Land</option></select><p id="result-count" role="status" class="section-kicker"></p><ul id="results" class="results"></ul><div id="selected-detail"></div></section>`;
+    return `<section class="search-card"><label class="sr-only" for="query">Place or trail name</label><div class="search-field">${icon('search')}<input type="search" id="query" value="${escapeHtml(searchText)}" autocomplete="off" placeholder="Find a place"></div><div class="category"><label for="kind">Categories</label><select id="kind"><option value="all">All places</option><option value="camp">Campsites</option><option value="trail">Trails</option><option value="poi">Places</option><option value="land">Land</option><option value="water">Water</option></select></div><p id="result-count" role="status" class="eyebrow"></p><ul id="results" class="results"></ul><div id="selected-detail" tabindex="-1"></div></section>`;
   if (section === 'track')
-    return `<section class="recording-card"><span class="badge">Ready</span><div class="path-placeholder" aria-hidden="true">${icon('explore')}</div><div class="recording-metrics"><div><span>Distance</span><strong>—</strong></div><div><span>Ascent</span><strong>—</strong></div><div><span>GPS</span><strong>—</strong></div></div><div class="inventory-row">${icon('track')}<div><strong>Recording mode</strong><p>Balanced</p></div></div>${button('Start recording', 'id="start" class="primary-action"', 'track')}<p class="quiet-note">Recording requires the native app.</p></section>`;
-  return `<section class="saved-card"><div class="journal-art" aria-hidden="true"><div class="journal-page">${icon('explore')}<span></span><span></span></div>${icon('saved')}</div><h2>No hikes yet</h2>${button('Record a hike', 'data-section="track" class="primary-action"', 'track')}<p class="quiet-note">Saved on your device</p></section>`;
+    return `<section class="recording-card"><div class="print dawn"><button data-section="explore">${icon('map')}Map</button></div><div class="track-sheet"><div class="title-row"><span class="eyebrow">${icon('track')}Ready</span><span class="badge">${icon('signal')} GPS unknown</span></div><div class="timer">00:00:00</div><div class="recording-metrics">${['Distance', 'Ascent', 'Avg. speed'].map((key) => `<div><strong>—</strong>${key}</div>`).join('')}</div><div class="inventory-row">${icon('track')}<div><strong>Recording mode</strong><small>Balanced</small></div></div>${button('Start recording', 'id="start" class="primary-action"', 'play')}<p class="quiet-note">Recording requires the native app.</p></div></section>`;
+  const savedPlaces = places.filter((p) => bookmarks.has(p.id));
+  return `<section class="saved-card"><div class="switcher">${['Hikes', 'Places'].map((tab) => `<button data-tab="${tab.toLowerCase()}" aria-pressed="${savedTab === tab.toLowerCase()}">${tab}</button>`).join('')}</div>
+  ${savedTab === 'hikes' ? `<div class="print autumn"></div><h2>No hikes yet</h2>${button('Record a hike', 'data-section="track" class="primary-action"', 'track')}<p class="quiet-note">Saved on your device</p>` : `${savedPlaces.length ? `<ul class="results">${savedPlaces.map(row).join('')}</ul>` : `<div class="print alpine"></div><h2>No places yet</h2>${button('Find a place', 'data-section="search" class="primary-action"', 'search')}`}<p class="quiet-note">Preview bookmarks last until you reload.</p>`}</section>`;
 }
 
 function catalog(): string {
@@ -190,16 +262,7 @@ function updateSearch(): void {
 
   root.querySelector('#result-count')!.textContent = `${filtered.length} results`;
 
-  list.innerHTML = filtered.length
-    ? filtered
-
-        .map(
-          (place) =>
-            `<li><button class="place-result" type="button" data-place="${escapeHtml(place.id)}"><span class="place-icon">${icon(place.kind === 'trail' ? 'explore' : 'saved')}</span><span><strong>${escapeHtml(place.name)}</strong><small>${escapeHtml(place.kind === 'poi' ? 'Place' : place.kind[0]!.toUpperCase() + place.kind.slice(1))} · Synthetic preserve</small></span><span class="result-arrow" aria-hidden="true">→</span></button></li>`,
-        )
-
-        .join('')
-    : `<li>${notice('empty')}</li>`;
+  list.innerHTML = filtered.length ? filtered.map(row).join('') : `<li>${notice('empty')}</li>`;
 
   root.querySelector('#selected-detail')!.replaceChildren();
 }
@@ -224,13 +287,35 @@ root.addEventListener('click', (event) => {
     return;
   }
 
-  const control = target.closest<HTMLButtonElement>('#results [data-place]');
-
-  if (!control) return;
-
-  const place = places.find((item) => item.id === control.dataset.place);
-
-  if (place) root.querySelector('#selected-detail')!.innerHTML = resultDetail(place.name);
+  const action = target.closest<HTMLButtonElement>('button');
+  if (!action) return;
+  const { tab, bookmark: mark, marker, place: id } = action.dataset;
+  if (tab) {
+    savedTab = tab;
+    render();
+    root.querySelector<HTMLButtonElement>('[data-tab][aria-pressed=true]')?.focus();
+    return;
+  }
+  if (mark) {
+    if (bookmarks.has(mark)) bookmarks.delete(mark);
+    else bookmarks.add(mark);
+    action.setAttribute('aria-pressed', String(bookmarks.has(mark)));
+    return;
+  }
+  const place = places.find((p) => p.id === (marker ?? id));
+  if (!place) return;
+  selected = place;
+  if (marker || section === 'saved') {
+    section = 'explore';
+    placeOpen = false;
+    render();
+    root.querySelector<HTMLButtonElement>('#place-details')?.focus({ preventScroll: true });
+    return;
+  }
+  const detail = root.querySelector<HTMLElement>('#selected-detail')!;
+  detail.innerHTML = `<div class="title-row"><div class="eyebrow">${icon(place.glyph)}${place.label}</div>${bookmark(place)}</div>${resultDetail(place)}`;
+  detail.focus();
+  detail.scrollIntoView({ block: 'start' });
 });
 
 function render(): void {
@@ -242,7 +327,7 @@ function render(): void {
 
   root.dataset.section = settingsOpen ? 'settings' : section;
   root.innerHTML = `<a class="skip" href="#surface">Skip to content</a><header class="product-header">${settingsOpen ? `<button id="back">Back</button>` : ''}<h1>${settingsOpen ? { index: 'Settings', maps: 'Maps', appearance: 'Appearance', about: 'About and sources', advanced: 'Advanced' }[settingsPage] : section === 'explore' ? 'Explore' : section === 'search' ? 'Search' : section === 'track' ? 'Track' : 'Saved'}</h1>${section !== 'explore' || settingsOpen ? `<button class="icon-button" id="settings" aria-label="Settings">${icon('settings')}</button>` : ''}</header>
-    <nav aria-label="Primary" class="controls">${(['explore', 'search', 'track', 'saved'] as const).map((value) => button(value[0]!.toUpperCase() + value.slice(1), `data-section="${value}" aria-pressed="${!settingsOpen && section === value}"`, value)).join('')}</nav>
+    <nav aria-label="Primary" class="controls">${(['explore', 'search', 'track', 'saved'] as const).map((value) => button(value[0]!.toUpperCase() + value.slice(1), `data-section="${value}" aria-pressed="${!settingsOpen && section === value}"`, value === 'explore' ? 'compass' : value)).join('')}</nav>
     <section id="surface" tabindex="-1" aria-label="${settingsOpen ? 'Settings' : section}">${surface()}</section><p id="action-status" role="status" aria-live="polite"></p>`;
   // Reserve real layout space for the phone navigation so controls cannot sit underneath it.
   const navigation = root.querySelector<HTMLElement>('nav[aria-label="Primary"]')!;
@@ -260,7 +345,7 @@ function render(): void {
 
       render();
 
-      root.querySelector<HTMLButtonElement>(`[data-section="${section}"]`)?.focus();
+      root.querySelector<HTMLButtonElement>(`nav [data-section="${section}"]`)?.focus();
     }),
   );
 
@@ -311,6 +396,7 @@ function render(): void {
     placeOpen = true;
     render();
     root.querySelector<HTMLButtonElement>('#close-place')?.focus();
+    root.querySelector('.place-panel')?.scrollIntoView({ block: 'start' });
   });
   root.querySelector('#close-place')?.addEventListener('click', () => {
     placeOpen = false;
