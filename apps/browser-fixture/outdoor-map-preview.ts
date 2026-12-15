@@ -8,6 +8,7 @@ import {
   createOutdoorMapStyle,
   createOutdoorPlaceCollection,
   createOutdoorPlaceLayerStyles,
+  outdoorIoverlanderCategory,
   outdoorMarkerDensityConfig,
   outdoorZoomPresentation,
   type OutdoorBaseMapStyle,
@@ -38,9 +39,8 @@ let placeFilter: OutdoorPlaceFilter = 'all';
 let markerDensity: OutdoorMarkerDensity = 'automatic';
 let placeRevision = 0;
 const campingAnchor = featureIndex.features.find(
-  (feature) =>
-    createOutdoorPlaceCollection({ schemaVersion: 1, features: [feature] }, 'campsite').features
-      .length > 0,
+  ({ properties }) =>
+    properties.kind === 'poi' && outdoorIoverlanderCategory(properties.category) === 'campsite',
 );
 const map = new maplibregl.Map({
   container: 'map',

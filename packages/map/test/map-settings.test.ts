@@ -55,7 +55,8 @@ const imports = {
   status: '',
   datasets: [],
   toggleDataset: vi.fn(),
-  importDataset: vi.fn(),
+  restoreFailed: false,
+  retryRestore: vi.fn(),
 } as unknown as ImportedMapDatasetsService;
 
 it('distinguishes the bundled map from empty public installs and private imports', async () => {
@@ -69,6 +70,26 @@ it('distinguishes the bundled map from empty public installs and private imports
   expect(text).toContain('No private datasets');
   expect(text).not.toContain('Bundled private sources');
   expect(text).not.toContain('Permission is hereby granted');
+});
+
+it('offers retry and confirmed reset only when an import restore failed', async () => {
+  const retryRestore = vi.fn();
+  const render = (restoreFailed: boolean) =>
+    createElement(MapSettings, {
+      imports: { ...imports, ready: false, status: 'Temporary error', restoreFailed, retryRestore },
+      statePackages,
+      onShowCoverage: vi.fn(),
+    });
+  await act(async () => {
+    root = create(render(false));
+  });
+  const button = (label: string) =>
+    root.root.findAllByType('button').find((node) => node.props.label === label);
+  expect(button('Reset unreadable datasets…')).toBeUndefined();
+  await act(async () => root.update(render(true)));
+  expect(button('Reset unreadable datasets…')).toBeDefined();
+  await act(async () => button('Retry loading datasets')!.props.onPress());
+  expect(retryRestore).toHaveBeenCalledOnce();
 });
 
 it('shows basemap coverage rather than implying a New York catalog is bundled', async () => {

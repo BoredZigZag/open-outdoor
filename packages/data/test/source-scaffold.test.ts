@@ -11,7 +11,8 @@ describe('WP-401 generated connector', () => {
   it('generates every artifact and runs the generated contract without registration edits', async () => {
     const parent = resolve('packages/data/connectors');
     await mkdir(parent, { recursive: true });
-    const temporary = await mkdtemp(join(parent, 'scaffold-test-'));
+    // Keep generated files out of Git and concurrent formatting checks.
+    const temporary = await mkdtemp(join(parent, '.tmp-scaffold-test-'));
     try {
       const directory = (await createSource('synthetic-example', temporary)) as string;
       const manifest = validateConnectorManifest(

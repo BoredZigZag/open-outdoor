@@ -121,7 +121,7 @@ export function outdoorDirectionsUrl(
 }
 
 export const outdoorPlaceFilters = ['all', ...ioverlanderCategoryIds] as const;
-export type OutdoorPlaceFilter = 'all' | IoverlanderCategory;
+export type OutdoorPlaceFilter = (typeof outdoorPlaceFilters)[number];
 export const outdoorMarkerDensities = ['automatic', 'fewer', 'more'] as const;
 export type OutdoorMarkerDensity = (typeof outdoorMarkerDensities)[number];
 
@@ -183,9 +183,8 @@ function categoryResolver() {
 }
 
 export interface OutdoorPlaceFeature extends Omit<OutdoorFeature, 'properties' | 'geometry'> {
-  properties: OutdoorFeatureProperties & {
+  properties: Pick<OutdoorFeatureProperties, 'id' | 'name'> & {
     ioverlanderCategory: IoverlanderCategory;
-    categoryLabel: string;
     placeIcon: string;
   };
   geometry: { type: 'Point'; coordinates: number[] };
@@ -207,26 +206,15 @@ export function createOutdoorPlaceCollection(
     if (feature.properties.kind !== 'poi') continue;
     const category = resolveCategory(feature.properties.category);
     if (filter !== 'all' && category !== filter) continue;
-    const definition = ioverlanderCategoryDefinition(category);
-    const {
-      description: _description,
-      directionsInfo: _directionsInfo,
-      amenities: _amenities,
-      openingHours: _openingHours,
-      fees: _fees,
-      communityDescription: _communityDescription,
-      communityCheckIns: _communityCheckIns,
-      communityCheckInCount: _communityCheckInCount,
-      ...renderProperties
-    } = feature.properties;
+    // Details stay in the local index. Only bridge fields used for rendering and picking.
     features.push({
       type: 'Feature',
       id: feature.id,
       properties: {
-        ...renderProperties,
+        id: feature.id,
+        name: feature.properties.name,
         ioverlanderCategory: category,
-        categoryLabel: definition.label,
-        placeIcon: definition.icon,
+        placeIcon: outdoorPlaceIcon(category),
       },
       geometry: {
         type: 'Point',

@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { act, create } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { OutdoorMapAdapter, type OutdoorFeatureSummary } from '../src';
+import { OutdoorMapAdapter, parseMapDataset, type OutdoorFeatureSummary } from '../src';
 import { palettes } from '@open-outdoor/shared';
 
 const mocks = vi.hoisted(() => ({
@@ -226,6 +226,75 @@ it('does not show No matches during a pending or failed state search', async () 
   props = { ...props, statePackages: { ...props.statePackages, searchFailed: false } };
   await act(async () => root.update(createElement(OutdoorMap, props)));
   expect(JSON.stringify(root.toJSON())).toContain('No matches');
+});
+
+it('renders imported points once, keeps their local details, and drops hidden selections', async () => {
+  const imported = parseMapDataset(
+    JSON.stringify({
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [-72, 41] },
+          properties: {
+            name: 'Private site',
+            category: 'water',
+            unit: 'Private park',
+            navigationAllowed: false,
+          },
+        },
+        {
+          type: 'Feature',
+          geometry: {
+            type: 'LineString',
+            coordinates: [
+              [-72, 41],
+              [-71, 41],
+            ],
+          },
+          properties: { name: 'Private trail' },
+        },
+      ],
+    }),
+    'a'.repeat(64),
+    'test.json',
+  );
+  props = { ...props, imports: { ...props.imports, datasets: [imported] } };
+  await mount();
+  const source = (id: string) =>
+    root.root.findAllByType('source').find((node) => node.props.id === id)!.props.data.features;
+  const [site, path] = imported.index.features;
+  expect(source('imported-datasets').map((f: { id: string }) => f.id)).toEqual([path!.id]);
+  expect(places().props.data.features[1].properties).toEqual({
+    id: site!.id,
+    name: 'Private site',
+    ioverlanderCategory: 'water',
+    placeIcon: '≈',
+  });
+  await act(async () =>
+    places().props.onPress({ nativeEvent: { features: [{ properties: { id: site!.id } }] } }),
+  );
+  expect(props.statePackages.select).not.toHaveBeenCalled();
+  expect(props.statePackages.clearSelection).toHaveBeenCalled();
+  expect(
+    root.root.findAllByType('button').find((node) => node.props.label === 'Directions')!.props
+      .disabled,
+  ).toBe(true);
+  expect(source('precise-place-selection')).toMatchObject([
+    { geometry: { coordinates: [-72, 41] }, properties: { imported: true, highlighted: true } },
+  ]);
+  props = { ...props, placeFilter: 'campsite' };
+  await act(async () => root.update(createElement(OutdoorMap, props)));
+  expect(source('precise-place-selection')[0].properties).toEqual({
+    imported: true,
+    highlighted: false,
+  });
+  props = { ...props, imports: { ...props.imports, datasets: [{ ...imported, visible: false }] } };
+  await act(async () => root.update(createElement(OutdoorMap, props)));
+  expect(adapter.getSnapshot().selectedFeatureId).toBeNull();
+  expect(source('imported-datasets')).toHaveLength(0);
+  expect(source('precise-place-selection')).toHaveLength(0);
+  expect(props.statePackages.select).not.toHaveBeenCalled();
 });
 
 it('keeps local marker objects stable across viewport changes and prefers precise replacements', async () => {

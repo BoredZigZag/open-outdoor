@@ -61,6 +61,7 @@ import {
   statePackageMapStyle,
   withStatePackageLayers,
   type OutdoorBaseMapStyle,
+  type OutdoorFeature,
   type OutdoorFeatureIndex,
   type OutdoorFeatureSummary,
   type OutdoorMapAdapter,
@@ -608,33 +609,20 @@ export function OutdoorMap({
     return typeof id === 'string' ? (stateById.get(id) ?? localById.get(id)) : undefined;
   }
 
-  const importedData = useMemo(
-    () => ({
-      type: 'FeatureCollection' as const,
-
-      features: imports.datasets
-
-        .filter((dataset) => dataset.visible)
-
-        .flatMap((dataset) => dataset.collection.features)
-
-        .map((feature) => ({
-          ...feature,
-
-          properties: {
-            id: feature.id,
-
-            kind: feature.properties.kind,
-
-            name: feature.properties.name,
-
-            category: feature.properties.category,
-          },
-        })),
-    }),
-
-    [imports.datasets],
-  );
+  const importedData = useMemo(() => {
+    // Point geometry is already supplied by the clustered place source.
+    const features: (Omit<OutdoorFeature, 'properties'> & {
+      properties: Pick<OutdoorFeature['properties'], 'id' | 'kind'>;
+    })[] = [];
+    for (const dataset of imports.datasets) {
+      if (!dataset.visible) continue;
+      for (const { id, geometry, properties } of dataset.collection.features) {
+        if (geometry.type === 'Point') continue;
+        features.push({ type: 'Feature', id, geometry, properties: { id, kind: properties.kind } });
+      }
+    }
+    return { type: 'FeatureCollection' as const, features };
+  }, [imports.datasets]);
 
   const [markerDensity, setMarkerDensity] = useState<OutdoorMarkerDensity>('automatic');
 
@@ -669,10 +657,10 @@ export function OutdoorMap({
     [statePackages.packages, placeFilter, state.selectedFeatureId, markerDensity, precisePlaceIds],
   );
 
-  const mapStyle = useMemo(() => {
+  const baseMapStyle = useMemo(() => {
     if (!outdoorDataUri || !worldOverviewUri || !regionalOverviewUri || !offlineFontUri)
       return null;
-    const base = createOutdoorMapStyle(
+    return createOutdoorMapStyle(
       outdoorDataUri,
       createTieredOfflineVectorBasemapStyle({
         worldArchiveUri: worldOverviewUri,
@@ -686,17 +674,22 @@ export function OutdoorMap({
       }),
       { includePlaces: false, excludedFeatureIds: excludedBundledIds },
     );
-    return withStatePackageLayers(base, stateMap) as unknown as StyleSpecification;
   }, [
     offlineFontUri,
     outdoorDataUri,
     regionalOverviewUri,
     worldOverviewUri,
-    stateMap,
     excludedBundledIds,
     useRegionalDetail,
     offlineCartography,
   ]);
+  const mapStyle = useMemo(
+    () =>
+      baseMapStyle
+        ? (withStatePackageLayers(baseMapStyle, stateMap) as unknown as StyleSpecification)
+        : null,
+    [baseMapStyle, stateMap],
+  );
 
   const [showSourceDetails, setShowSourceDetails] = useState(false);
   const firstMapLabelId = mapStyle?.layers.find((layer) => layer.type === 'symbol')?.id;
@@ -837,7 +830,12 @@ export function OutdoorMap({
   }, [selected?.id]);
 
   useEffect(() => {
-    if (state.selectedFeatureId === null || selected !== null || !statePackages.ready) return;
+    if (state.selectedFeatureId === null || selected !== null) return;
+    if (state.selectedFeatureId.startsWith('import:')) {
+      if (imports.ready) adapter.setSelectedFeature(null);
+      return;
+    }
+    if (!statePackages.ready) return;
     let cancelled = false;
     void statePackages.select(state.selectedFeatureId).then((summary) => {
       if (cancelled) return;
@@ -902,13 +900,27 @@ export function OutdoorMap({
   }, [localPlaces, placeFilter, precisePlaces, precisePlaceIds]);
 
   const placeLayers = useMemo(() => createOutdoorPlaceLayerStyles(markerDensity), [markerDensity]);
-  const selectionData = useMemo(
-    () => ({
+  const selectionData = useMemo(() => {
+    const empty = { type: 'FeatureCollection' as const, features: [] };
+    if (selected?.properties.kind !== 'poi') return empty;
+    const imported = selected.id.startsWith('import:') && localById.get(selected.id) === selected;
+    const marker = placeData.features.find((feature) => feature.id === selected.id);
+    // A selected import retains its solid marker even when its category is filtered out.
+    if (!marker && !imported) return empty;
+    return {
       type: 'FeatureCollection' as const,
-      features: selected ? placeData.features.filter((feature) => feature.id === selected.id) : [],
-    }),
-    [placeData, selected?.id],
-  );
+      features: [
+        {
+          type: 'Feature' as const,
+          properties: { imported, highlighted: !!marker },
+          geometry: marker?.geometry ?? {
+            type: 'Point' as const,
+            coordinates: selected.bounds.slice(0, 2),
+          },
+        },
+      ],
+    };
+  }, [placeData, selected, localById]);
 
   const densityConfig = outdoorMarkerDensityConfig[markerDensity];
 
@@ -971,13 +983,12 @@ export function OutdoorMap({
   }, [selected?.id]);
 
   function select(feature: OutdoorFeatureSummary) {
-    if (
-      statePlaces.features.some((entry) => entry.id === feature.id) ||
-      statePackages.results.some((entry) => entry.id === feature.id) ||
-      statePackages.detail?.summary.id === feature.id
-    )
+    if (stateById.has(feature.id))
       selectedState.current = { feature, packages: statePackages.packages };
-    if (statePackages.ready) void statePackages.select(feature.id);
+    if (feature.id.startsWith('import:')) {
+      selectedState.current = null;
+      statePackages.clearSelection();
+    } else if (statePackages.ready) void statePackages.select(feature.id);
     setSelected(feature);
 
     moveCameraTo(feature.bounds, 15);
@@ -1437,28 +1448,6 @@ export function OutdoorMap({
                     'line-dasharray': [3, 1.5],
                   }}
                 />
-
-                <Layer
-                  id="imported-selection-point"
-
-                  type="circle"
-
-                  filter={[
-                    'all',
-                    ['==', ['geometry-type'], 'Point'],
-                    ['==', ['get', 'id'], selected?.id ?? '__none__'],
-                  ]}
-
-                  paint={{
-                    'circle-color': palette.route,
-
-                    'circle-radius': 13,
-
-                    'circle-stroke-color': palette.surface,
-
-                    'circle-stroke-width': 3,
-                  }}
-                />
               </GeoJSONSource>
 
               <Layer
@@ -1554,8 +1543,20 @@ export function OutdoorMap({
 
               <GeoJSONSource id="precise-place-selection" data={selectionData}>
                 <Layer
+                  id="imported-selection-point"
+                  type="circle"
+                  filter={['==', ['get', 'imported'], true]}
+                  paint={{
+                    'circle-color': palette.route,
+                    'circle-radius': 13,
+                    'circle-stroke-color': palette.surface,
+                    'circle-stroke-width': 3,
+                  }}
+                />
+                <Layer
                   id="precise-place-highlight"
                   type="circle"
+                  filter={['==', ['get', 'highlighted'], true]}
                   paint={{
                     'circle-color': 'transparent',
                     'circle-radius': 18,

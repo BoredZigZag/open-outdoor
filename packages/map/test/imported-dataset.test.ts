@@ -275,6 +275,42 @@ describe('on-device GeoJSON map datasets', () => {
     expect(() => parseMapDataset('{', id, 'bad.json')).toThrow(/valid GeoJSON/);
   });
 
+  it('revalidates saved feature identities, collection type and geometry before restoring', () => {
+    const original = parseMapDataset(collection([feature(point)]), id, 'saved.json');
+    const store = JSON.parse(serializeMapDatasets([original]));
+    const saved = store.datasets[0].collection;
+    saved.type = 'Feature';
+    expect(() => restoreMapDatasets(JSON.stringify(store))).toThrow(/saved dataset features/);
+    saved.type = 'FeatureCollection';
+    saved.features[0].id = 'another-dataset';
+    expect(() => restoreMapDatasets(JSON.stringify(store))).toThrow(/saved feature identifier/);
+    saved.features[0].id = original.collection.features[0]!.id;
+    saved.features[0].geometry.coordinates = [500, 42];
+    expect(() => restoreMapDatasets(JSON.stringify(store))).toThrow(/WGS84/);
+  });
+
+  it('counts UTF-8 bytes and rejects oversized MultiPoints before expanding them', () => {
+    const tooLarge = '界'.repeat(Math.floor(mapDatasetLimits.maximumBytes / 3) + 1);
+    expect(() => parseMapDataset(tooLarge, id, 'large.json')).toThrow(/20 MiB/);
+    const coordinates = Array(mapDatasetLimits.maximumFeatures + 1).fill(point.coordinates);
+    expect(() =>
+      parseMapDataset(collection([feature({ type: 'MultiPoint', coordinates })]), id, 'many.json'),
+    ).toThrow(/20,000/);
+  });
+
+  it('bounds repeated metadata across MultiPoint features even when the input file is small', () => {
+    const geometry = { type: 'MultiPoint', coordinates: Array(1000).fill(point.coordinates) };
+    const properties = { communityDescription: '界'.repeat(4000) };
+    const input = collection([
+      feature(geometry, properties, 'one'),
+      feature(geometry, properties, 'two'),
+    ]);
+    expect(input.length).toBeLessThan(100000);
+    expect(() => parseMapDataset(input, id, 'expanded.json')).toThrow(
+      /Normalized dataset exceeds 20 MiB/,
+    );
+  });
+
   it('enforces byte and feature limits and rejects corrupt or newer stores', () => {
     expect(() =>
       parseMapDataset(' '.repeat(mapDatasetLimits.maximumBytes + 1), id, 'large.json'),

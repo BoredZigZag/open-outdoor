@@ -15,7 +15,7 @@ import brandIcon from './assets/app-icon.png';
 import { LaptopPackages } from './LaptopPackages';
 import type { StatePackagesService } from './useStatePackages';
 import type { ImportedMapDatasetsService } from './useImportedMapDatasets';
-import type { ImportedMapDataset } from '@open-outdoor/map';
+import type { ImportedMapDataset, OutdoorFeatureIndex } from '@open-outdoor/map';
 import {
   mobileMapDataMetadata,
   mobileMapDataIndex,
@@ -24,6 +24,19 @@ import {
 import worldBasemapManifest from '../../packages/map/src/assets/world-basemap.manifest.json';
 import licenses from './map-licenses.json';
 import offlineMapLicenses from './offline-map-licenses.json';
+
+function coverageBounds(index: OutdoorFeatureIndex): [number, number, number, number] {
+  if (!index.features.length)
+    return [...worldBasemapManifest.bounds] as [number, number, number, number];
+  const bounds: [number, number, number, number] = [180, 90, -180, -90];
+  for (const feature of index.features) {
+    bounds[0] = Math.min(bounds[0], feature.bounds[0]);
+    bounds[1] = Math.min(bounds[1], feature.bounds[1]);
+    bounds[2] = Math.max(bounds[2], feature.bounds[2]);
+    bounds[3] = Math.max(bounds[3], feature.bounds[3]);
+  }
+  return bounds;
+}
 
 function InventoryRow({
   title,
@@ -94,17 +107,6 @@ export function MapSettings({
   const [addAction, setAddAction] = useState<'files' | 'geojson' | null>(null);
   const entry = statePackages.packages.find((item) => item.state === selectedId);
   const dataset = imports.datasets.find((item) => item.id === selectedId);
-  const bundledBounds: [number, number, number, number] = mobileMapDataIndex.features.length
-    ? mobileMapDataIndex.features.reduce<[number, number, number, number]>(
-        (bounds, feature) => [
-          Math.min(bounds[0], feature.bounds[0]),
-          Math.min(bounds[1], feature.bounds[1]),
-          Math.max(bounds[2], feature.bounds[2]),
-          Math.max(bounds[3], feature.bounds[3]),
-        ],
-        [180, 90, -180, -90],
-      )
-    : ([...worldBasemapManifest.bounds] as [number, number, number, number]);
   const title =
     page === 'index'
       ? 'Maps'
@@ -118,16 +120,6 @@ export function MapSettings({
               import: 'Review import',
               laptop: 'Connect to laptop',
             }[page];
-  function showDatasetCoverage(value: ImportedMapDataset) {
-    const bounds: [number, number, number, number] = [180, 90, -180, -90];
-    for (const feature of value.index.features) {
-      bounds[0] = Math.min(bounds[0], feature.bounds[0]);
-      bounds[1] = Math.min(bounds[1], feature.bounds[1]);
-      bounds[2] = Math.max(bounds[2], feature.bounds[2]);
-      bounds[3] = Math.max(bounds[3], feature.bounds[3]);
-    }
-    onShowCoverage(bounds);
-  }
   const remove = (name: string, run: () => Promise<unknown>) =>
     Alert.alert(`Remove ${name}?`, 'Your notes and recordings will be kept.', [
       { text: 'Cancel', style: 'cancel' },
@@ -240,7 +232,15 @@ export function MapSettings({
             <Text accessibilityLiveRegion="polite">{statePackages.status}</Text>
           ) : null}
           {imports.status ? <Text accessibilityLiveRegion="polite">{imports.status}</Text> : null}
-          {!imports.ready && imports.status && !imports.status.startsWith('Install the IPA') ? (
+          {imports.restoreFailed ? (
+            <ProductButton
+              label="Retry loading datasets"
+              hint="Try opening saved private datasets again"
+              busy={imports.busy}
+              onPress={imports.retryRestore}
+            />
+          ) : null}
+          {imports.restoreFailed ? (
             <ProductButton
               label="Reset unreadable datasets…"
               hint="Confirm before clearing imported references; keep notes and recordings"
@@ -289,7 +289,7 @@ export function MapSettings({
             <ProductButton
               label="Coverage"
               hint="Show bundled map coverage on Explore"
-              onPress={() => onShowCoverage(bundledBounds)}
+              onPress={() => onShowCoverage(coverageBounds(mobileMapDataIndex))}
             />
           </ProductCard>
           <ProductDisclosure title="Sources">
@@ -389,7 +389,7 @@ export function MapSettings({
             subtitle="Open on Explore"
             icon="explore"
             disabled={!dataset.visible || imports.busy}
-            onPress={() => showDatasetCoverage(dataset)}
+            onPress={() => onShowCoverage(coverageBounds(dataset.index))}
           />
           <ProductDisclosure title="File details">
             <Text>GeoJSON · {dataset.name}</Text>
