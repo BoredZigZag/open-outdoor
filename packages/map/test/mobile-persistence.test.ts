@@ -20,11 +20,44 @@ function setup() {
 
 it('does not publish a failed note save and allows retry', async () => {
   const { repository, store, placeJournal } = setup();
+  const notify = vi.fn();
+  const unsubscribe = placeJournal.subscribe(notify);
   store.commitPrivateSnapshot.mockRejectedValueOnce(new Error('Storage full'));
   await expect(placeJournal.save(entry.featureId, () => entry)).rejects.toThrow('Storage full');
   expect(repository.placeJournalFor(entry.featureId)).toBeNull();
+  expect(notify).not.toHaveBeenCalled();
   await placeJournal.save(entry.featureId, () => entry);
+  expect(notify).toHaveBeenCalledExactlyOnceWith(entry.featureId);
+  unsubscribe();
   expect(repository.placeJournalFor(entry.featureId)?.note).toBe('New note');
+  await placeJournal.save(entry.featureId, () => ({ ...entry, note: '  ' }));
+  expect(notify).toHaveBeenCalledTimes(1);
+  expect(repository.placeJournalFor(entry.featureId)).toBeNull();
+});
+
+it('stages a journal update without cloning the activity library or losing a concurrent recording', async () => {
+  const { repository, store, placeJournal } = setup();
+  const snapshot = vi.spyOn(repository, 'exportSnapshot');
+  const pending = Promise.withResolvers<void>();
+  store.commitPrivateSnapshot.mockReturnValueOnce(pending.promise);
+  const saving = placeJournal.save(entry.featureId, () => entry);
+  await Promise.resolve();
+  expect(snapshot).not.toHaveBeenCalled();
+  expect(repository.placeJournalFor(entry.featureId)).toBeNull();
+  repository.createActivity({
+    id: 'hike',
+    name: 'Synthetic',
+    lifecycle: 'recording',
+    mode: 'balanced',
+    startedAt: entry.updatedAt,
+    finishedAt: null,
+  });
+  snapshot.mockClear();
+  pending.resolve();
+  await saving;
+  expect(snapshot).not.toHaveBeenCalled();
+  expect(repository.activityFor('hike')?.lifecycle).toBe('recording');
+  expect(repository.placeJournalFor(entry.featureId)).toEqual(entry);
 });
 
 it('keeps newly saved notes when a previously prepared tracking checkpoint commits', async () => {

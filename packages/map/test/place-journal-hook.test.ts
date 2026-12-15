@@ -31,7 +31,7 @@ function setup() {
     journal = usePlaceJournal(placeJournal, place);
     return null;
   }
-  return { repository, commit, Harness };
+  return { repository, commit, Harness, placeJournal };
 }
 it('does not put a late save into the draft for a different place', async () => {
   const { repository, commit, Harness } = setup();
@@ -125,4 +125,52 @@ it('publishes bookmarks only after a successful write and removes an empty recor
   expect(repository.placeJournalFor(first.id)?.bookmarked).toBe(true);
   await act(async () => journal.toggleBookmark());
   expect(repository.placeJournalFor(first.id)).toBeNull();
+  expect(journal.entry).toBeNull();
+});
+
+it('refreshes a reopened place after a pending write without losing newer edits', async () => {
+  const { Harness, placeJournal, commit } = setup();
+  const pending = Promise.withResolvers<void>();
+  commit.mockReturnValueOnce(pending.promise);
+  await act(async () => {
+    root = create(createElement(Harness));
+  });
+  let saving!: Promise<void>;
+  await act(async () => {
+    saving = journal.toggleBookmark();
+  });
+  await act(async () => root.unmount());
+  await act(async () => {
+    root = create(createElement(Harness));
+  });
+  expect(journal.entry).toBeNull();
+  await act(async () => {
+    pending.resolve();
+    await saving;
+  });
+  expect(journal.entry?.bookmarked).toBe(true);
+  await act(async () => journal.setDraft('Working draft'));
+  await act(async () => {
+    await placeJournal.save(first.id, (prior) => ({
+      ...prior!,
+      bookmarked: false,
+      note: 'Saved elsewhere',
+    }));
+  });
+  expect(journal.entry?.note).toBe('Saved elsewhere');
+  expect(journal.draft).toBe('Working draft');
+});
+
+it('keeps a newer queued note when checking in without edits', async () => {
+  const { Harness, placeJournal, repository } = setup();
+  await act(async () => {
+    root = create(createElement(Harness, { place: second }));
+  });
+  await act(async () => {
+    const update = placeJournal.save(second.id, (prior) => ({ ...prior!, note: 'Newer note' }));
+    await Promise.all([update, journal.save(true)]);
+  });
+  expect(repository.placeJournalFor(second.id)?.note).toBe('Newer note');
+  expect(journal.draft).toBe('Newer note');
+  expect(journal.entry?.checkIns).toHaveLength(1);
 });

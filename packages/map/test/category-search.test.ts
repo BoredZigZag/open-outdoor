@@ -27,3 +27,15 @@ it('filters categories before limiting local search and excludes non-place geome
   expect(searchOutdoorFeatureIndex(index, 'Synthetic', 2, 'campsite')).toHaveLength(2);
   expect(searchOutdoorFeatureIndex(index, 'Synthetic', 50, 'all')).toHaveLength(37);
 });
+
+it('stops scanning once the search result limit is reached', () => {
+  const features = Array.from({ length: 51 }, (_, i) => feature(String(i), 'water'));
+  Object.defineProperty(features, 50, {
+    get: () => {
+      throw new Error('unnecessary scan');
+    },
+  });
+  const index = { schemaVersion: 1 as const, features };
+  expect(searchOutdoorFeatureIndex(index, 'synthetic', 100)).toHaveLength(50);
+  expect(searchOutdoorFeatureIndex(index, 'synthetic', 0)).toEqual([]);
+});

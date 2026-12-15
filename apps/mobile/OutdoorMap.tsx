@@ -710,8 +710,15 @@ export function OutdoorMap({
 
   const [sourceLinkStatus, setSourceLinkStatus] = useState('');
 
+  const selectedFeature = useMemo(
+    () =>
+      state.selectedFeatureId === null
+        ? null
+        : featureIndex.features.find((feature) => feature.id === state.selectedFeatureId),
+    [featureIndex, state.selectedFeatureId],
+  );
   const selected =
-    featureIndex.features.find((feature) => feature.id === state.selectedFeatureId) ??
+    selectedFeature ??
     (selectedState.current?.feature.id === state.selectedFeatureId &&
     selectedState.current.packages === statePackages.packages
       ? selectedState.current.feature
@@ -775,9 +782,13 @@ export function OutdoorMap({
     moveCameraTo([...bounds]);
   }
 
-  const capturePlan = captured?.plannedFeatureId
-    ? featureIndex.features.find((feature) => feature.id === captured.plannedFeatureId)
-    : null;
+  const capturePlan = useMemo(
+    () =>
+      captured?.plannedFeatureId
+        ? featureIndex.features.find((feature) => feature.id === captured.plannedFeatureId)
+        : null,
+    [featureIndex, captured?.plannedFeatureId],
+  );
 
   const hikeMarkers = useMemo(
     () => ({
@@ -912,6 +923,13 @@ export function OutdoorMap({
   );
 
   const placeLayers = useMemo(() => createOutdoorPlaceLayerStyles(markerDensity), [markerDensity]);
+  const selectionData = useMemo(
+    () => ({
+      type: 'FeatureCollection' as const,
+      features: selected ? placeData.features.filter((feature) => feature.id === selected.id) : [],
+    }),
+    [placeData, selected?.id],
+  );
 
   const densityConfig = outdoorMarkerDensityConfig[markerDensity];
 
@@ -920,12 +938,14 @@ export function OutdoorMap({
 
   const results = useMemo(
     () =>
-      mergeStateSummaries(
-        searchOutdoorFeatureIndex(featureIndex, query, 30, placeFilter),
-        statePackages.results,
-      ).slice(0, 30),
+      section === 'search' && visible
+        ? mergeStateSummaries(
+            searchOutdoorFeatureIndex(featureIndex, query, 30, placeFilter),
+            statePackages.results,
+          ).slice(0, 30)
+        : [],
 
-    [featureIndex, query, placeFilter, statePackages.results],
+    [section, visible, featureIndex, query, placeFilter, statePackages.results],
   );
 
   const track = useMemo(
@@ -1184,7 +1204,7 @@ export function OutdoorMap({
               {results.length === 30 ? '+' : ''} results
             </Text>
           ) : null}
-          {results.slice(0, 30).map((feature) => {
+          {results.map((feature) => {
             const presentation = describePlace(feature.properties);
             const origin = feature.properties.origin;
             return (
@@ -1531,13 +1551,7 @@ export function OutdoorMap({
                 }}
               />
 
-              <GeoJSONSource
-                id="precise-place-selection"
-                data={{
-                  type: 'FeatureCollection',
-                  features: placeData.features.filter((feature) => feature.id === selected?.id),
-                }}
-              >
+              <GeoJSONSource id="precise-place-selection" data={selectionData}>
                 <Layer
                   id="precise-place-highlight"
                   type="circle"
@@ -1772,7 +1786,7 @@ export function OutdoorMap({
                       <OriginBadge origin={selected.properties.origin ?? 'unknown'} />
                     </View>
                     <PlaceBookmark
-                      key={`${selected.id}-${sheet ?? 'map'}`}
+                      key={selected.id}
                       place={{ id: selected.id, name: selected.properties.name }}
                       service={placeJournal}
                     />
@@ -1882,7 +1896,7 @@ export function OutdoorMap({
             >
               <OriginBadge origin={selected.properties.origin ?? 'unknown'} />
               <PlaceBookmark
-                key={`${selected.id}-${sheet ?? 'map'}`}
+                key={selected.id}
                 place={{ id: selected.id, name: selected.properties.name }}
                 service={placeJournal}
               />

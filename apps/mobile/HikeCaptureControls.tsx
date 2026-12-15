@@ -4,11 +4,11 @@ import { ProductText as Text } from './accessibility';
 import { ProductButton } from './ProductComponents';
 import { LocationAccessControls } from './LocationAccessControls';
 import type { LocationAccessService } from './useLocationAccess';
-export type HikeCaptureState = 'idle' | 'recording' | 'paused' | 'recoverable';
+export type HikeCaptureState = 'idle' | 'recording' | 'paused' | 'recoverable' | 'stopped';
 export interface HikeCaptureView {
   readonly id: string;
   readonly name: string;
-  readonly state: 'recording' | 'paused' | 'recoverable' | 'saved';
+  readonly state: Exclude<HikeCaptureState, 'idle'> | 'saved';
   readonly plannedFeatureId?: string;
   readonly display: RecordedHikeDisplay;
 }
@@ -36,15 +36,17 @@ export function HikeCaptureControls({
   return (
     <View style={{ gap: 8 }}>
       <Text accessibilityLiveRegion="polite">
-        {capture.state === 'recording'
-          ? 'Recording'
-          : capture.state === 'paused'
-            ? 'Paused'
-            : capture.state === 'recoverable'
-              ? 'Hike interrupted'
-              : capture.view?.state === 'saved'
-                ? 'Saved on this device'
-                : 'Ready'}
+        {capture.state === 'stopped'
+          ? 'Stopped · Save pending'
+          : capture.state === 'recording'
+            ? 'Recording'
+            : capture.state === 'paused'
+              ? 'Paused'
+              : capture.state === 'recoverable'
+                ? 'Hike interrupted'
+                : capture.view?.state === 'saved'
+                  ? 'Saved on this device'
+                  : 'Ready'}
       </Text>
       {capture.state === 'idle' ? (
         <LocationAccessControls
@@ -82,10 +84,12 @@ export function HikeCaptureControls({
           onPress={capture.onResume}
         />
       ) : null}
-      {capture.state === 'recording' || capture.state === 'paused' ? (
+      {capture.state === 'recording' ||
+      capture.state === 'paused' ||
+      capture.state === 'stopped' ? (
         <ProductButton
           icon="stop"
-          label="Finish hike"
+          label={capture.state === 'stopped' ? 'Retry save' : 'Finish hike'}
           hint="Review this private hike before saving"
           disabled={capture.busy}
           onPress={capture.onFinish}

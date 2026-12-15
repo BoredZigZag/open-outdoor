@@ -114,6 +114,11 @@ export class RecorderCoordinator {
   private stopped: { readonly sessionId: string; readonly finalSequence: number } | null = null;
   private stoppedFromRecording = false;
   private pendingFinish: FinishedActivitySummary | null = null;
+
+  /** Native sensors have stopped, but the final samples or snapshot still need saving. */
+  get finishPending(): boolean {
+    return this.stopped !== null;
+  }
   private serialize<T>(operation: () => Promise<T>): Promise<T> {
     const result = this.operations.then(operation);
     this.operations = result.then(

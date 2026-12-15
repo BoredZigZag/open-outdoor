@@ -64,6 +64,7 @@ describe('WP-503 recorder I/O hardening', () => {
     const stop = vi.spyOn(tracker, 'finish');
     commit.mockRejectedValueOnce(new Error('disk unavailable'));
     await expect(recorder.finish()).rejects.toThrow('disk unavailable');
+    expect(recorder.finishPending).toBe(true);
     expect(stop).toHaveBeenCalledOnce();
     expect(recorder.stateMachine.state.kind).toBe('paused');
     await recorder.finish();
@@ -77,8 +78,10 @@ describe('WP-503 recorder I/O hardening', () => {
     const stop = vi.spyOn(tracker, 'finish');
     commit.mockRejectedValueOnce(new Error('final write unavailable'));
     await expect(recorder.finish()).rejects.toThrow('final write unavailable');
+    expect(recorder.finishPending).toBe(true);
     await expect(recorder.start('balanced')).rejects.toThrow(/current recording/);
     const result = await recorder.finish();
+    expect(recorder.finishPending).toBe(false);
     expect(result.activity.lifecycle).toBe('finished');
     expect(stop).toHaveBeenCalledOnce();
     expect(repository.exportSnapshot().revisions).toHaveLength(1);

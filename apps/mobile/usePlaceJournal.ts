@@ -10,7 +10,8 @@ export interface JournalPlace {
 /** Saves belong to their original place, even if selection changes during a protected write. */
 export function usePlaceJournal(service: PlaceJournalService | null, place: JournalPlace | null) {
   const [entry, setEntry] = useState<PlaceJournalEntry | null>(null);
-  const [draft, setDraft] = useState('');
+  const [edit, setDraft] = useState<string | null>(null);
+  const draft = edit ?? entry?.note ?? '';
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
@@ -19,11 +20,14 @@ export function usePlaceJournal(service: PlaceJournalService | null, place: Jour
   useEffect(() => {
     mounted.current = true;
     generation.current++;
-    const saved = service && place ? service.get(place.id) : null;
-    setEntry(saved);
-    setDraft(saved?.note ?? '');
+    setEntry(service && place ? service.get(place.id) : null);
+    setDraft(null);
     setStatus('');
+    const unsubscribe = service?.subscribe((id) => {
+      if (id === place?.id) setEntry(service.get(id));
+    });
     return () => {
+      unsubscribe?.();
       mounted.current = false;
       generation.current++;
     };
@@ -46,7 +50,8 @@ export function usePlaceJournal(service: PlaceJournalService | null, place: Jour
       const saved = await service.save(place.id, (prior) => ({
         featureId: place.id,
         featureName: place.name,
-        note: toggleBookmark ? (prior?.note ?? '') : draft,
+        // An earlier queued write may have changed the note since this screen rendered.
+        note: toggleBookmark || edit === null ? (prior?.note ?? '') : edit,
         ...(toggleBookmark
           ? { bookmarked: !prior?.bookmarked }
           : prior?.bookmarked === undefined
@@ -64,8 +69,7 @@ export function usePlaceJournal(service: PlaceJournalService | null, place: Jour
         updatedAt: occurredAt,
       }));
       if (request === generation.current) {
-        setEntry(saved);
-        if (!toggleBookmark) setDraft(saved.note);
+        if (!toggleBookmark) setDraft(null);
         setStatus(
           toggleBookmark
             ? saved.bookmarked

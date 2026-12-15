@@ -389,15 +389,7 @@ export function searchOutdoorFeatures(
   query: string,
   limit = 30,
 ): OutdoorFeature[] {
-  const term = query.trim().toLocaleLowerCase();
-  if (!term) return [];
-  return collection.features
-    .filter(
-      (f) =>
-        f.properties.kind !== 'boundary' &&
-        `${f.properties.name} ${f.properties.unit}`.toLocaleLowerCase().includes(term),
-    )
-    .slice(0, Math.min(50, Math.max(0, limit)));
+  return searchFeatures(collection.features, query, limit, 'all');
 }
 export function searchOutdoorFeatureIndex(
   index: OutdoorFeatureIndex,
@@ -405,20 +397,32 @@ export function searchOutdoorFeatureIndex(
   limit = 30,
   filter: OutdoorPlaceFilter = 'all',
 ): OutdoorFeatureSummary[] {
+  return searchFeatures(index.features, query, limit, filter);
+}
+
+function searchFeatures<T extends OutdoorFeature | OutdoorFeatureSummary>(
+  features: readonly T[],
+  query: string,
+  limit: number,
+  filter: OutdoorPlaceFilter,
+): T[] {
   const term = query.trim().toLocaleLowerCase();
-  if (!term) return [];
-  return index.features
-    .filter(
-      (feature) =>
-        feature.properties.kind !== 'boundary' &&
-        (filter === 'all' ||
-          (feature.properties.kind === 'poi' &&
-            matchesPlaceFilter(outdoorIoverlanderCategory(feature.properties.category), filter))) &&
-        (feature.properties.name + ' ' + feature.properties.unit)
-          .toLocaleLowerCase()
-          .includes(term),
+  const maximum = Math.min(50, Math.floor(limit));
+  if (!term || !(maximum > 0)) return [];
+  const matches: T[] = [];
+  for (const feature of features) {
+    const { kind, category, name, unit } = feature.properties;
+    if (kind === 'boundary') continue;
+    if (
+      filter !== 'all' &&
+      (kind !== 'poi' || !matchesPlaceFilter(outdoorIoverlanderCategory(category), filter))
     )
-    .slice(0, Math.min(50, Math.max(0, limit)));
+      continue;
+    if (!`${name} ${unit}`.toLocaleLowerCase().includes(term)) continue;
+    matches.push(feature);
+    if (matches.length === maximum) break;
+  }
+  return matches;
 }
 export interface OutdoorMapSnapshot {
   camera: MapCamera;
@@ -522,9 +526,10 @@ export function segmentedTrack(
   }[];
 } {
   const segments: number[][][] = [];
+  const gaps = new Set(breaks);
   let current: number[][] = [];
   coordinates.forEach((point, index) => {
-    if (breaks.includes(index)) {
+    if (gaps.has(index)) {
       if (current.length > 1) segments.push(current);
       current = [];
     }

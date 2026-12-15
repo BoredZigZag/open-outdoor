@@ -119,7 +119,6 @@ export function RecordingScreen({
 }) {
   const p = usePalette();
   const display = capture.view?.state === 'saved' ? null : (capture.view?.display ?? null);
-  const active = capture.state === 'recording' || capture.state === 'paused';
   const [modeOpen, setModeOpen] = useState(false);
   const day = p === palettes.light;
   const route = display?.route;
@@ -130,6 +129,7 @@ export function RecordingScreen({
     idle: 'Ready',
     recording: 'Recording',
     paused: 'Paused',
+    stopped: 'Stopped · Save pending',
     recoverable: 'Interrupted',
   }[capture.state];
   return (
@@ -198,7 +198,9 @@ export function RecordingScreen({
             accessibilityLiveRegion="polite"
             style={{
               color:
-                capture.state === 'recoverable' || capture.state === 'paused'
+                capture.state === 'recoverable' ||
+                capture.state === 'paused' ||
+                capture.state === 'stopped'
                   ? p.caution
                   : p.accent,
               fontSize: 13,
@@ -266,7 +268,7 @@ export function RecordingScreen({
             degraded={display?.gpsQuality === 'Degraded' || display?.gpsQuality === 'Poor'}
           />
         </View>
-        {active || capture.state === 'recoverable' ? <ElevationStrip display={display} /> : null}
+        {capture.state !== 'idle' ? <ElevationStrip display={display} /> : null}
         {capture.state === 'idle' ? (
           <>
             <ProductRow
@@ -326,23 +328,25 @@ export function RecordingScreen({
           </>
         ) : (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-            <ProductButton
-              variant="inline"
-              icon={capture.state === 'paused' ? 'play' : 'pause'}
-              label={capture.state === 'paused' ? 'Resume' : 'Pause'}
-              hint={
-                capture.state === 'paused'
-                  ? 'Continue recording in a new segment'
-                  : 'Stop sensors and preserve a pause gap'
-              }
-              primary
-              disabled={capture.busy}
-              onPress={capture.state === 'paused' ? capture.onResume : capture.onPause}
-            />
+            {capture.state !== 'stopped' ? (
+              <ProductButton
+                variant="inline"
+                icon={capture.state === 'paused' ? 'play' : 'pause'}
+                label={capture.state === 'paused' ? 'Resume' : 'Pause'}
+                hint={
+                  capture.state === 'paused'
+                    ? 'Continue recording in a new segment'
+                    : 'Stop sensors and preserve a pause gap'
+                }
+                primary
+                disabled={capture.busy}
+                onPress={capture.state === 'paused' ? capture.onResume : capture.onPause}
+              />
+            ) : null}
             <ProductButton
               variant="inline"
               icon="stop"
-              label="Finish hike"
+              label={capture.state === 'stopped' ? 'Retry save' : 'Finish hike'}
               hint="Review this hike before saving"
               disabled={capture.busy}
               onPress={capture.onFinish}

@@ -183,7 +183,10 @@ async function render(mode, screenshot, allowConnectedBasemap) {
   return { requests: external.length, errors, zoomStages };
 }
 try {
-  browser = await chromium.launch({ args: ['--use-angle=swiftshader'] });
+  browser = await chromium.launch({
+    args: ['--use-angle=swiftshader'],
+    ...(process.env.BROWSER_CHANNEL ? { channel: process.env.BROWSER_CHANNEL } : {}),
+  });
   const connected = await render('', 'new-york-preview.png', true);
   const offline = await render('?offline=1', 'new-york-overlay-offline.png', false);
   await writeFile(

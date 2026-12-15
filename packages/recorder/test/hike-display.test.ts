@@ -253,8 +253,13 @@ describe('WP-403 captured hikes in the map and elevation graphic', () => {
     );
     const summary = await recovered.finish('2026-09-16T00:02:00.000Z');
     const snapshot = restoredRepository.exportSnapshot();
-    const reopened = new InMemoryPrivateRepository(snapshot).listActivities()[0]!;
-    const saved = snapshot.revisions.at(-1)!;
+    const library = new InMemoryPrivateRepository(snapshot);
+    const { id, name, startedAt } = summary.activity;
+    expect(library.listFinishedHikes()).toEqual([{ id, name, startedAt }]);
+    expect(library.plannedFeatureFor(id)).toBe('import-local-trail');
+    const reopened = library.activityFor(id)!;
+    const saved = library.latestRevisionFor(id)!;
+    expect(saved).toEqual(snapshot.revisions.at(-1));
     const display = recordedHikeDisplay(storedHikeObservations(reopened), saved);
     expect(display.route).toMatchObject({
       distanceM: summary.distanceM,

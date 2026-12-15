@@ -235,9 +235,9 @@ export class InMemoryPrivateRepository {
   }
 
   transaction(operation: (draft: PrivateDatabaseSnapshot) => PrivateDatabaseSnapshot): void {
-    const before = this.exportSnapshot();
+    const before = this.data;
     try {
-      this.data = migratePrivateSnapshot(operation(before));
+      this.data = migratePrivateSnapshot(operation(this.exportSnapshot()));
     } catch (error) {
       this.data = before;
       throw error;
@@ -322,6 +322,34 @@ export class InMemoryPrivateRepository {
     return structuredClone(this.data.activities);
   }
 
+  /** List cards only need metadata. Leave GPS samples and profiles in the repository. */
+  listFinishedHikes() {
+    return this.data.activities
+      .filter(({ lifecycle }) => lifecycle === 'finished')
+      .map(({ id, name, startedAt }) => ({ id, name, startedAt }))
+      .sort((left, right) => Date.parse(right.startedAt) - Date.parse(left.startedAt));
+  }
+
+  activityFor(id: string): RecordedActivity | undefined {
+    return structuredClone(this.data.activities.find((activity) => activity.id === id));
+  }
+
+  plannedFeatureFor(activityId: string): string | undefined {
+    return (
+      this.data.associations.find(({ id }) => id === `hike-plan-${activityId}`)?.catalogTrailId ??
+      undefined
+    );
+  }
+
+  latestRevisionFor(activityId: string): DerivedRevisionRecord | undefined {
+    let latest: DerivedRevisionRecord | undefined;
+    for (const revision of this.data.revisions) {
+      if (revision.activityId === activityId && (!latest || revision.revision > latest.revision))
+        latest = revision;
+    }
+    return structuredClone(latest);
+  }
+
   saveUserTrail(trail: UserTrail): UserTrail {
     requireId(trail.id, 'user trail id');
     if (trail.geometry.length < 2) {
@@ -392,7 +420,7 @@ export class InMemoryPrivateRepository {
     return structuredClone(revision);
   }
 
-  savePlaceJournal(entry: PlaceJournalEntry): PlaceJournalEntry {
+  private preparePlaceJournal(entry: PlaceJournalEntry) {
     requireId(entry.featureId, 'journal feature id');
     if (
       typeof entry.featureName !== 'string' ||
@@ -423,14 +451,22 @@ export class InMemoryPrivateRepository {
         right.occurredAt.localeCompare(left.occurredAt),
       ),
     });
-    this.transaction((draft) => ({
-      ...draft,
-      placeJournal: [
-        ...draft.placeJournal.filter(({ featureId }) => featureId !== saved.featureId),
-        // Removing a bookmark alone should leave no private place record behind.
-        ...(saved.bookmarked === false && !saved.note && !saved.checkIns.length ? [] : [saved]),
-      ],
-    }));
+    const placeJournal = this.data.placeJournal.filter(
+      ({ featureId }) => featureId !== saved.featureId,
+    );
+    if (saved.bookmarked || saved.note || saved.checkIns.length) placeJournal.push(saved);
+    return { saved, placeJournal };
+  }
+
+  /** Stage a protected write without copying every recorded sample or publishing the edit. */
+  serializePlaceJournalUpdate(entry: PlaceJournalEntry): string {
+    const { placeJournal } = this.preparePlaceJournal(entry);
+    return JSON.stringify({ ...this.data, placeJournal });
+  }
+
+  savePlaceJournal(entry: PlaceJournalEntry): PlaceJournalEntry {
+    const { saved, placeJournal } = this.preparePlaceJournal(entry);
+    this.data = { ...this.data, placeJournal };
     return structuredClone(saved);
   }
 

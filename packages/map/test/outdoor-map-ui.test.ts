@@ -544,7 +544,7 @@ it('keeps restricted campsite directions disabled and bookmarks the same indexed
       change: (prior: null) => import('@open-outdoor/storage').PlaceJournalEntry,
     ) => change(null),
   );
-  props = { ...props, placeJournal: { get: () => null, save } };
+  props = { ...props, placeJournal: { get: () => null, save, subscribe: () => () => {} } };
   mocks.query.mockResolvedValueOnce([{ properties: { id: camp.id, kind: 'poi' } }]);
   vi.mocked(props.statePackages.select).mockResolvedValueOnce(camp);
   await mount();

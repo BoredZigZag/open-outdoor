@@ -30,10 +30,10 @@ import {
 
 import { recordedHikeDisplay, storedHikeObservations } from '@open-outdoor/recorder';
 
-import type { RecordedActivity } from '@open-outdoor/storage';
+import type { PlaceJournalEntry, RecordedActivity } from '@open-outdoor/storage';
 import type { OutdoorPlaceFilter } from '@open-outdoor/map';
 
-import type { HikeCaptureView } from './HikeCaptureControls';
+import type { HikeCaptureState, HikeCaptureView } from './HikeCaptureControls';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -78,8 +78,6 @@ import {
 import { useStatePackages } from './useStatePackages';
 
 import { useImportedMapDatasets } from './useImportedMapDatasets';
-
-type RecorderUiState = 'idle' | 'recording' | 'paused' | 'recoverable';
 
 type RecoveryReason = 'process-termination' | 'permission-loss' | 'native-error';
 
@@ -163,9 +161,9 @@ function AppContent({
   const [section, setSection] = useState<AppSection>('explore');
   useEffect(() => {
     scroll.current?.scrollTo({ y: 0, animated: false });
-  }, [settingsOpen, section]);
+  }, [settingsOpen, settingsPage, section, libraryPage]);
 
-  const [recorderState, setRecorderState] = useState<RecorderUiState>('idle');
+  const [recorderState, setRecorderState] = useState<HikeCaptureState>('idle');
 
   const [recovery, setRecovery] = useState<NativeTrackingInspection | null>(null);
 
@@ -179,8 +177,8 @@ function AppContent({
 
   const [captureView, setCaptureView] = useState<HikeCaptureView | null>(null);
 
-  const [savedActivities, setSavedActivities] = useState<
-    readonly { readonly id: string; readonly finalSequence: number }[]
+  const [library, setLibrary] = useState<
+    readonly Pick<RecordedActivity, 'id' | 'name' | 'startedAt'>[]
   >([]);
 
   const [application, setApplication] = useState<MobileApplication | null>(null);
@@ -205,21 +203,9 @@ function AppContent({
     activity: RecordedActivity,
 
     state: HikeCaptureView['state'],
-  ): void {
-    const snapshot = app.repository.exportSnapshot();
-
-    const plannedFeatureId =
-      snapshot.associations.find((association) => association.id === `hike-plan-${activity.id}`)
-        ?.catalogTrailId ?? undefined;
-
-    const revision =
-      state === 'saved'
-        ? snapshot.revisions
-
-            .filter((revision) => revision.activityId === activity.id)
-
-            .sort((a, b) => b.revision - a.revision)[0]
-        : undefined;
+  ) {
+    const plannedFeatureId = app.repository.plannedFeatureFor(activity.id);
+    const revision = state === 'saved' ? app.repository.latestRevisionFor(activity.id) : undefined;
 
     const display = recordedHikeDisplay(storedHikeObservations(activity), revision);
 
@@ -238,9 +224,10 @@ function AppContent({
     app.map.setSelectedFeature(plannedFeatureId ?? null);
 
     lastRenderedCheckpoint.current = '';
+    return display;
   }
 
-  function refreshCapturedDisplay(state: 'recording' | 'paused'): void {
+  function refreshCapturedDisplay(state: 'recording' | 'paused' | 'stopped'): void {
     if (!application || !captureMetadata.current) return;
 
     const display = recordedHikeDisplay(application.recorder.stateMachine.committedObservations);
@@ -253,13 +240,11 @@ function AppContent({
   async function showSavedCapture(id: string): Promise<void> {
     if (!application || recorderState !== 'idle' || captureOperation.current) return;
 
-    const activity = application.library.list().find((activity) => activity.id === id);
-
-    if (!activity) return;
-
-    showStoredCapture(application, activity, 'saved');
-
-    setSection('explore');
+    const activity = application.repository.activityFor(id);
+    if (activity?.lifecycle !== 'finished') return;
+    const display = showStoredCapture(application, activity, 'saved');
+    if (display.bounds) showCoverage([...display.bounds]);
+    else setSection('explore');
 
     setStatus('Saved private hike opened on the map.');
   }
@@ -287,13 +272,7 @@ function AppContent({
       .then(async (nextApplication) => {
         setApplication(nextApplication);
 
-        setSavedActivities(
-          nextApplication.library.list().map((activity) => ({
-            id: activity.id,
-
-            finalSequence: activity.samples.at(-1)?.sequence ?? 0,
-          })),
-        );
+        setLibrary(nextApplication.repository.listFinishedHikes());
 
         const inspection = await nativeSpikes.inspectTrackingSession();
 
@@ -304,11 +283,9 @@ function AppContent({
 
           setStatus('An interrupted recording is ready to recover.');
 
-          const interrupted = nextApplication.library
-
-            .list()
-
-            .find((activity) => activity.id === `activity-${inspection.sessionId}`);
+          const interrupted = nextApplication.repository.activityFor(
+            `activity-${inspection.sessionId}`,
+          );
 
           if (interrupted) showStoredCapture(nextApplication, interrupted, 'recoverable');
         }
@@ -392,7 +369,12 @@ function AppContent({
       return true;
     } catch (error) {
       setStatus('Start failed: ' + errorMessage(error));
-      if (application?.recorder.stateMachine.state.kind === 'paused') setRecorderState('paused');
+      const state = application?.recorder.stateMachine.state;
+      if (application && state?.kind === 'paused') {
+        const activity = application.repository.activityFor(`activity-${state.sessionId}`);
+        if (activity) showStoredCapture(application, activity, 'paused');
+        setRecorderState('paused');
+      }
 
       return false;
     } finally {
@@ -427,6 +409,10 @@ function AppContent({
       return true;
     } catch (error) {
       setStatus('Pause failed: ' + errorMessage(error));
+      if (application?.recorder.stateMachine.state.kind === 'paused') {
+        setRecorderState('paused');
+        refreshCapturedDisplay('paused');
+      }
 
       return false;
     } finally {
@@ -480,13 +466,7 @@ function AppContent({
 
       showStoredCapture(application, summary.activity, 'saved');
 
-      setSavedActivities(
-        application.library.list().map((activity) => ({
-          id: activity.id,
-
-          finalSequence: activity.samples.at(-1)?.sequence ?? 0,
-        })),
-      );
+      setLibrary(application.repository.listFinishedHikes());
 
       setRecorderState('idle');
       setFinishReview(false);
@@ -503,7 +483,11 @@ function AppContent({
       return summary.ascentM;
     } catch (error) {
       setStatus('Finish failed: ' + errorMessage(error));
-      if (application?.recorder.stateMachine.state.kind === 'paused') setRecorderState('paused');
+      if (application?.recorder.finishPending) {
+        setRecorderState('stopped');
+        refreshCapturedDisplay('stopped');
+      } else if (application?.recorder.stateMachine.state.kind === 'paused')
+        setRecorderState('paused');
 
       return null;
     } finally {
@@ -694,9 +678,17 @@ function AppContent({
     );
   }
 
-  const active = recorderState === 'recording' || recorderState === 'paused';
+  const active =
+    recorderState === 'recording' || recorderState === 'paused' || recorderState === 'stopped';
 
-  const savedPlaces = application?.repository.listPlaceJournal() ?? [];
+  const [savedPlaces, setSavedPlaces] = useState<readonly PlaceJournalEntry[]>([]);
+  const showingPlaces = !settingsOpen && section === 'saved' && libraryPage === 'places';
+  useEffect(() => {
+    if (!application || !showingPlaces) return;
+    const refresh = () => setSavedPlaces(application.repository.listPlaceJournal());
+    refresh();
+    return application.placeJournal.subscribe(refresh);
+  }, [application, showingPlaces]);
 
   const capture = {
     state: recorderState,
@@ -727,29 +719,25 @@ function AppContent({
     about: 'About and sources',
     advanced: 'Advanced',
   };
-  const library = useMemo(() => {
-    const ids = new Set(savedActivities.map((saved) => saved.id));
-    return (
-      application?.library
-        .list()
-        .filter((activity) => ids.has(activity.id) && activity.lifecycle === 'finished') ?? []
-    );
-  }, [application, savedActivities]);
   const savedPreview = useMemo(() => {
     if (section !== 'saved' || settingsOpen || libraryPage !== 'hikes') return null;
-    const activity = library[0];
-    if (!activity || !application) return null;
-    const revision = application.repository
-      .exportSnapshot()
-      .revisions.filter((entry) => entry.activityId === activity.id)
-      .sort((a, b) => b.revision - a.revision)[0];
+    if (!application || !library[0]) return null;
+    const activity = application.repository.activityFor(library[0].id);
+    if (!activity) return null;
+    const revision = application.repository.latestRevisionFor(activity.id);
     return recordedHikeDisplay(storedHikeObservations(activity), revision);
   }, [application, library, section, settingsOpen, libraryPage]);
   const exploring = !settingsOpen && section === 'explore';
   const recordingBanner =
     active && (settingsOpen || section !== 'track') ? (
       <ProductRow
-        title={recorderState === 'paused' ? 'Paused hike' : 'Recording'}
+        title={
+          recorderState === 'stopped'
+            ? 'Save pending'
+            : recorderState === 'paused'
+              ? 'Paused hike'
+              : 'Recording'
+        }
         floating
         subtitle="Return to Track"
         icon="track"
@@ -1145,17 +1133,35 @@ function AppContent({
             value={recordingTime(captureView?.display.recordedSeconds ?? 0)}
           />
         </View>
-        <Text>Save this hike on your device.</Text>
+        <Text>
+          {recorderState === 'stopped'
+            ? 'Recording stopped. Retry saving this hike on your device.'
+            : 'Save this hike on your device.'}
+        </Text>
         <AccessibleButton
           label="Save hike"
-          hint="Stop sensors and save this private activity"
+          hint={
+            recorderState === 'stopped'
+              ? 'Retry saving this private activity'
+              : 'Stop sensors and save this private activity'
+          }
           primary
           disabled={captureBusy}
           onPress={finish}
         />
         <AccessibleButton
-          label={recorderState === 'paused' ? 'Keep paused' : 'Keep recording'}
-          hint="Return without stopping or saving"
+          label={
+            recorderState === 'stopped'
+              ? 'Back'
+              : recorderState === 'paused'
+                ? 'Keep paused'
+                : 'Keep recording'
+          }
+          hint={
+            recorderState === 'stopped'
+              ? 'Return to retry saving later'
+              : 'Return without stopping or saving'
+          }
           disabled={captureBusy}
           onPress={() => setFinishReview(false)}
         />

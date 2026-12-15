@@ -37,7 +37,7 @@ export function recordedHikeDisplay(
   observations: readonly TrackObservation[],
   savedRevision?: CaptureRevision,
 ): RecordedHikeDisplay {
-  const distance = calculateDistanceRevision(observations);
+  const distanceM = savedRevision?.distanceM ?? calculateDistanceRevision(observations).distanceM;
   const elevation =
     savedRevision ??
     (() => {
@@ -151,7 +151,7 @@ export function recordedHikeDisplay(
   const route: HikeRouteDetails | null =
     first && last
       ? {
-          distanceM: savedRevision?.distanceM ?? distance.distanceM,
+          distanceM,
           segmentCount: part + 1,
           closedLoop: part === 0 && along >= 40 && hikeDistanceM(first, last) <= 20,
           start: first,
