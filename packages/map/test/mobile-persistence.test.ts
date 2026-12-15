@@ -1,6 +1,32 @@
 import { expect, it, vi } from 'vitest';
 import { InMemoryPrivateRepository, type PlaceJournalEntry } from '../../storage/src';
 import { createPrivatePersistence } from '../../../apps/mobile/privatePersistence';
+import { FixtureTrackerAdapter } from '../../tracking/src';
+import { RecorderCoordinator } from '../../recorder/src';
+import { NativeTrackerAdapter } from '../../../apps/mobile/application';
+
+const native = vi.hoisted(() => ({
+  recoverTrackingSession: vi.fn(),
+  trackingCheckpoint: vi.fn(),
+  stopTracking: vi.fn(),
+  sealTrackingSession: vi.fn(),
+}));
+vi.mock('../../../apps/mobile/nativeSpikes', () => ({ nativeSpikes: native }));
+
+it('stops recovered sensors when checkpoint lookup fails and leaves the session available to retry', async () => {
+  const adapter = new NativeTrackerAdapter();
+  native.recoverTrackingSession.mockResolvedValue({ sessionId: 'session', mode: 'balanced' });
+  native.trackingCheckpoint
+    .mockRejectedValueOnce(new Error('Storage locked'))
+    .mockResolvedValueOnce(3);
+  await expect(adapter.recover()).rejects.toThrow('Storage locked');
+  expect(native.stopTracking).toHaveBeenCalledOnce();
+  expect(native.sealTrackingSession).not.toHaveBeenCalled();
+  await expect(adapter.recover()).resolves.toMatchObject({
+    sessionId: 'session',
+    highestCommittedSequence: 3,
+  });
+});
 
 const entry: PlaceJournalEntry = {
   featureId: 'synthetic-place',
@@ -60,9 +86,35 @@ it('stages a journal update without cloning the activity library or losing a con
   expect(repository.placeJournalFor(entry.featureId)).toEqual(entry);
 });
 
+it('writes a live checkpoint without cloning prior hikes and still isolates exported data', async () => {
+  const { repository, persistence, store } = setup();
+  const tracker = new FixtureTrackerAdapter();
+  const recorder = new RecorderCoordinator(tracker, repository, persistence);
+  await recorder.start('balanced');
+  const snapshot = vi.spyOn(repository, 'exportSnapshot');
+  tracker.inject({
+    sessionId: 'fixture-session',
+    mode: 'balanced',
+    createdAt: entry.updatedAt,
+    firstSequence: 1,
+    observations: [
+      { coordinate: [-74, 42], sequence: 1, recordedAt: entry.updatedAt, horizontalAccuracyM: 4 },
+    ],
+  });
+  await recorder.synchronize();
+  expect(snapshot).not.toHaveBeenCalled();
+  const [json, session, highest] = store.commitTrackingSnapshot.mock.calls.at(-1)! as unknown as [
+    string,
+    string,
+    number,
+  ];
+  expect([session, highest]).toEqual(['fixture-session', 1]);
+  expect(JSON.parse(json)).toEqual(repository.exportSnapshot());
+});
+
 it('keeps newly saved notes when a previously prepared tracking checkpoint commits', async () => {
   const { repository, store, placeJournal, persistence } = setup();
-  const oldSnapshot = repository.exportSnapshot();
+  const oldSnapshot = repository.captureRecordingSnapshot();
   let release!: () => void;
   store.commitPrivateSnapshot.mockImplementationOnce(
     () =>
@@ -71,12 +123,20 @@ it('keeps newly saved notes when a previously prepared tracking checkpoint commi
       }),
   );
   const saved = placeJournal.save(entry.featureId, () => entry);
-  const checkpoint = persistence.commit(oldSnapshot, {
+  const checkpoint = persistence.commitSerialized(oldSnapshot, {
     sessionId: 'synthetic-session',
     highestSequence: 7,
   });
   await Promise.resolve();
   expect(store.commitTrackingSnapshot).not.toHaveBeenCalled();
+  repository.createActivity({
+    id: 'later',
+    name: 'Later hike',
+    mode: 'balanced',
+    lifecycle: 'recording',
+    startedAt: entry.updatedAt,
+    finishedAt: null,
+  });
   release();
   await Promise.all([saved, checkpoint]);
   const [payload, id, sequence] = store.commitTrackingSnapshot.mock.calls[0]! as unknown as [
@@ -85,6 +145,7 @@ it('keeps newly saved notes when a previously prepared tracking checkpoint commi
     number,
   ];
   expect(JSON.parse(payload).placeJournal).toEqual([entry]);
+  expect(JSON.parse(payload).activities).toEqual([]);
   expect([id, sequence]).toEqual(['synthetic-session', 7]);
 });
 

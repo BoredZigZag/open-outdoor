@@ -8,5 +8,7 @@ describe('canonical coordinate', () => {
 
   it('rejects values outside EPSG:4326', () => {
     expect(() => assertCoordinate([181, 0])).toThrow(RangeError);
+    expect(() => assertCoordinate([NaN, 0])).toThrow(RangeError);
+    expect(() => assertCoordinate([0, NaN])).toThrow(RangeError);
   });
 });

@@ -52,6 +52,40 @@ it('passes categories to native search and drops old results when query or categ
   );
   expect(service.results).toEqual([]);
 });
+it('distinguishes pending, failed and empty searches and retries the same query', async () => {
+  native.searchStatePackages
+    .mockRejectedValueOnce(new Error('Unavailable'))
+    .mockResolvedValueOnce('[]');
+  await act(async () => {
+    root = create(createElement(Harness));
+  });
+  expect(service.searching).toBe(true);
+  await act(async () => vi.advanceTimersByTimeAsync(180));
+  expect(service.searchFailed).toBe(true);
+  expect(service.searching).toBe(false);
+  await act(async () => service.retrySearch());
+  expect(service.searching).toBe(true);
+  await act(async () => vi.advanceTimersByTimeAsync(180));
+  expect(service.searchFailed).toBe(false);
+  expect(service.searching).toBe(false);
+  expect(service.results).toEqual([]);
+  await act(async () => root.update(createElement(Harness, { query: 'Spring ' })));
+  await act(async () => vi.advanceTimersByTimeAsync(180));
+  expect(native.searchStatePackages).toHaveBeenCalledTimes(2);
+});
+
+it('skips native search when no healthy installed package is visible', async () => {
+  native.loadStatePackages.mockResolvedValueOnce(
+    '[{"visible":false},{"visible":true,"integrityError":true}]',
+  );
+  await act(async () => {
+    root = create(createElement(Harness));
+  });
+  await act(async () => vi.advanceTimersByTimeAsync(180));
+  expect(service.searching).toBe(false);
+  expect(native.searchStatePackages).not.toHaveBeenCalled();
+});
+
 it('ignores a delayed response from a previous category', async () => {
   let release!: (payload: string) => void;
   native.searchStatePackages.mockImplementationOnce(

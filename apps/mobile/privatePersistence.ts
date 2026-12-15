@@ -1,5 +1,5 @@
 import type { InMemoryPrivateRepository, PlaceJournalEntry } from '@open-outdoor/storage';
-import type { RecorderPersistence } from '@open-outdoor/recorder';
+import type { SerializedRecorderPersistence } from '@open-outdoor/recorder';
 import type { nativeSpikes } from './nativeSpikes';
 
 export interface PlaceJournalService {
@@ -25,14 +25,10 @@ export function createPrivatePersistence(
     );
     return next;
   }
-  const persistence: RecorderPersistence = {
-    commit: (snapshot, tracking) =>
+  const persistence: SerializedRecorderPersistence = {
+    commitSerialized: (serialize, tracking) =>
       persist(() => {
-        // A checkpoint may have been prepared while a note commit was still pending.
-        const json = JSON.stringify({
-          ...snapshot,
-          placeJournal: repository.listPlaceJournal(),
-        });
+        const json = serialize();
         return tracking === undefined
           ? store.commitPrivateSnapshot(json)
           : store.commitTrackingSnapshot(json, tracking.sessionId, tracking.highestSequence);

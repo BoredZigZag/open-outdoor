@@ -248,55 +248,65 @@ it('loads only the requested saved hike and frames its track on Explore', async 
   expect(snapshot).not.toHaveBeenCalled();
 });
 
-it('keeps the correct hike after the initial write or a pause checkpoint fails', async () => {
-  native.available = true;
-  const repository = new InMemoryPrivateRepository();
-  repository.createActivity({
-    id: 'activity-session',
-    name: 'Morning walk',
-    lifecycle: 'recording',
-    mode: 'balanced',
-    startedAt: '2026-10-03T12:00:00Z',
-    finishedAt: null,
-  });
-  const stateMachine = {
-    state: { kind: 'paused', sessionId: 'session' },
-    committedObservations: [],
-  };
-  const recorder = {
-    stateMachine,
-    start: vi.fn().mockRejectedValue(new Error('Storage full')),
-    resume: async () => {
-      stateMachine.state.kind = 'recording';
-    },
-    synchronize: async () => 0,
-    pause: async () => {
-      stateMachine.state.kind = 'paused';
-      throw new Error('Storage full');
-    },
-  };
-  vi.mocked(createMobileApplication).mockImplementation(
-    async (map) => ({ repository, map, recorder }) as never,
-  );
-  await act(async () => {
-    root = create(createElement(App));
-  });
-  const capture = () => root.root.findByType('map').props.capture;
-  await act(async () => {
-    await capture().onStart('Morning walk');
-  });
-  expect(capture().view).toMatchObject({ name: 'Morning walk', state: 'paused' });
-  await act(async () => {
-    await capture().onResume();
-  });
-  expect(capture().view.state).toBe('recording');
-  await act(async () => {
-    await capture().onPause();
-  });
-  expect(capture().state).toBe('paused');
-  expect(capture().view.state).toBe('paused');
-  expect(capture().status).toContain('Storage full');
-});
+it.each(['start', 'recover'])(
+  'keeps the correct hike after a failed %s or pause checkpoint',
+  async (action) => {
+    native.available = true;
+    const repository = new InMemoryPrivateRepository();
+    repository.createActivity({
+      id: 'activity-session',
+      name: 'Morning walk',
+      lifecycle: 'recording',
+      mode: 'balanced',
+      startedAt: '2026-10-03T12:00:00Z',
+      finishedAt: null,
+    });
+    const stateMachine = {
+      state: { kind: 'paused', sessionId: 'session', mode: 'balanced' },
+      committedObservations: [],
+    };
+    const recorder = {
+      stateMachine,
+      start: vi.fn().mockRejectedValue(new Error('Storage full')),
+      recover: vi.fn().mockRejectedValue(new Error('Storage full')),
+      resume: async () => {
+        stateMachine.state.kind = 'recording';
+      },
+      synchronize: async () => 0,
+      pause: async () => {
+        stateMachine.state.kind = 'paused';
+        throw new Error('Storage full');
+      },
+    };
+    vi.mocked(createMobileApplication).mockImplementation(
+      async (map) => ({ repository, map, recorder }) as never,
+    );
+    if (action === 'recover')
+      native.inspectTrackingSession.mockResolvedValueOnce({
+        sessionId: 'session',
+        recording: false,
+      } as never);
+    await act(async () => {
+      root = create(createElement(App));
+    });
+    const capture = () => root.root.findByType('map').props.capture;
+    await act(async () => {
+      if (action === 'recover') await capture().onRecover();
+      else await capture().onStart('Morning walk');
+    });
+    expect(capture().view).toMatchObject({ name: 'Morning walk', state: 'paused' });
+    await act(async () => {
+      await capture().onResume();
+    });
+    expect(capture().view.state).toBe('recording');
+    await act(async () => {
+      await capture().onPause();
+    });
+    expect(capture().state).toBe('paused');
+    expect(capture().view.state).toBe('paused');
+    expect(capture().status).toContain('Storage full');
+  },
+);
 
 it('reviews before saving, keeps recording on return, and retains a failed save for retry', async () => {
   native.available = true;

@@ -16,14 +16,20 @@ export function useStatePackagePlaces(
 ) {
   const [result, setResult] = useState<{
     packages: readonly InstalledStatePackage[];
+    bounds: StatePlaceViewport['bounds'] | null;
     features: OutdoorFeatureSummary[];
     limited: boolean;
-  }>({ packages, features: [], limited: false });
+  }>({ packages, bounds: null, features: emptyFeatures, limited: false });
   const [error, setError] = useState('');
+  const cached =
+    result.packages === packages &&
+    viewport !== null &&
+    result.bounds?.every((value, index) => value === viewport.bounds[index]);
   useEffect(() => {
     let cancelled = false;
     setError('');
     if (
+      cached ||
       !nativeSpikes.statePackagePlacesAvailable ||
       !viewport ||
       viewport.zoom < 12 ||
@@ -34,7 +40,15 @@ export function useStatePackagePlaces(
       void nativeSpikes
         .statePackagePlaces(viewport.bounds)
         .then((payload) => {
-          if (!cancelled) setResult({ ...JSON.parse(payload), packages });
+          if (cancelled) return;
+          const parsed = JSON.parse(payload);
+          if (!Array.isArray(parsed?.features)) throw new Error('Invalid place results');
+          setResult({
+            features: parsed.features,
+            limited: parsed.limited === true,
+            packages,
+            bounds: viewport.bounds,
+          });
         })
         .catch(() => {
           if (!cancelled)
@@ -45,8 +59,12 @@ export function useStatePackagePlaces(
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [packages, viewport]);
+  }, [packages, viewport, cached]);
   return result.packages === packages && viewport && viewport.zoom >= 12
     ? { features: result.features, limited: result.limited, error }
-    : { features: emptyFeatures, limited: false, error: '' };
+    : {
+        features: emptyFeatures,
+        limited: false,
+        error: viewport && viewport.zoom >= 12 ? error : '',
+      };
 }

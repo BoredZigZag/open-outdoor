@@ -37,6 +37,32 @@ describe('WP-102 private activity and user-trail repository', () => {
     );
   });
 
+  it('isolates checkpoint data from later appends, caller edits and failed replays', () => {
+    const repository = new InMemoryPrivateRepository();
+    const id = 'activity-1';
+    repository.createActivity({
+      id,
+      name: 'Fixture hike',
+      mode: 'balanced',
+      lifecycle: 'recording',
+      startedAt: sample(1).recordedAt,
+      finishedAt: null,
+    });
+    const first = sample(1);
+    const result = repository.appendSamples(id, [first]);
+    const checkpoint = repository.captureRecordingSnapshot();
+    Object.assign(first.coordinate, { 0: 0 });
+    Object.assign(result.samples[0]!.coordinate, { 0: 10 });
+    repository.appendSampleBatch(id, [sample(2), sample(3)]);
+    repository.appendSampleBatch(id, [sample(5), sample(4), sample(3)]);
+    expect(() => repository.appendSampleBatch(id, [sample(6), sample(4, -71)])).toThrow(
+      PrivateStorageError,
+    );
+    expect(() => repository.appendSampleBatch(id, [sample(6), sample(7, NaN)])).toThrow(RangeError);
+    expect(JSON.parse(checkpoint()).activities[0].samples).toEqual([sample(1)]);
+    expect(repository.activityFor(id)?.samples).toEqual([1, 2, 3, 4, 5].map((i) => sample(i)));
+  });
+
   it('rolls back a failed transaction without touching private data', () => {
     const repository = new InMemoryPrivateRepository();
     const before = repository.exportSnapshot();

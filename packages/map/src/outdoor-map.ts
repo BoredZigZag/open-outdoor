@@ -412,13 +412,10 @@ function searchFeatures<T extends OutdoorFeature | OutdoorFeatureSummary>(
   const matches: T[] = [];
   for (const feature of features) {
     const { kind, category, name, unit } = feature.properties;
-    if (kind === 'boundary') continue;
-    if (
-      filter !== 'all' &&
-      (kind !== 'poi' || !matchesPlaceFilter(outdoorIoverlanderCategory(category), filter))
-    )
-      continue;
+    if (kind === 'boundary' || (filter !== 'all' && kind !== 'poi')) continue;
     if (!`${name} ${unit}`.toLocaleLowerCase().includes(term)) continue;
+    if (filter !== 'all' && !matchesPlaceFilter(outdoorIoverlanderCategory(category), filter))
+      continue;
     matches.push(feature);
     if (matches.length === maximum) break;
   }

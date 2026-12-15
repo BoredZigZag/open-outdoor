@@ -99,10 +99,22 @@ export interface FinishedActivitySummary {
 function activityId(sessionId: string): string {
   return `activity-${sessionId}`;
 }
+interface RecordingCheckpoint {
+  readonly sessionId: string;
+  readonly highestSequence: number;
+}
 export interface RecorderPersistence {
   readonly commit: (
     snapshot: PrivateDatabaseSnapshot,
-    checkpoint?: { readonly sessionId: string; readonly highestSequence: number },
+    checkpoint?: RecordingCheckpoint,
+  ) => Promise<void>;
+}
+
+/** Native writers serialize at the head of the shared journal and recording queue. */
+export interface SerializedRecorderPersistence {
+  readonly commitSerialized: (
+    serialize: () => string,
+    checkpoint?: RecordingCheckpoint,
   ) => Promise<void>;
 }
 
@@ -111,7 +123,11 @@ export class RecorderCoordinator {
   private operations: Promise<void> = Promise.resolve();
   private synchronizationDirty = false;
   private pendingAcknowledgement: number | null = null;
-  private stopped: { readonly sessionId: string; readonly finalSequence: number } | null = null;
+  private stopped: {
+    readonly sessionId: string;
+    readonly finalSequence: number;
+    readonly finishedAt: string;
+  } | null = null;
   private stoppedFromRecording = false;
   private pendingFinish: FinishedActivitySummary | null = null;
 
@@ -161,16 +177,23 @@ export class RecorderCoordinator {
   constructor(
     readonly tracker: ProductionTrackerAdapter,
     readonly repository: PrivateRepository,
-    readonly persistence?: RecorderPersistence,
+    readonly persistence?: RecorderPersistence | SerializedRecorderPersistence,
   ) {}
 
   private async persist(sessionId?: string, highestSequence?: number): Promise<void> {
-    await this.persistence?.commit(
-      this.repository.exportSnapshot(),
+    if (!this.persistence) return;
+    const checkpoint =
       sessionId === undefined || highestSequence === undefined
         ? undefined
-        : { sessionId, highestSequence },
-    );
+        : { sessionId, highestSequence };
+    if ('commitSerialized' in this.persistence) {
+      await this.persistence.commitSerialized(
+        this.repository.captureRecordingSnapshot(),
+        checkpoint,
+      );
+    } else {
+      await this.persistence.commit(this.repository.exportSnapshot(), checkpoint);
+    }
   }
 
   private async startUnlocked(
@@ -274,16 +297,24 @@ export class RecorderCoordinator {
     }
     const checkpoint = await this.tracker.recover();
     if (checkpoint === null) return null;
-    const id = activityId(checkpoint.sessionId);
-    const existing = this.repository.listActivities().find((activity) => activity.id === id);
+    // Native recovery has already restarted the sensors. A failed replay must suspend them.
+    try {
+      return await this.restoreRecording(checkpoint.sessionId, checkpoint.mode, recordedAt);
+    } catch (error) {
+      return this.suspendAfterFailure(error, recordedAt);
+    }
+  }
+
+  private async restoreRecording(sessionId: string, mode: TrackingMode, recordedAt: string) {
+    const id = activityId(sessionId);
+    const existing = this.repository.activityFor(id);
     const interruptedState = this.stateMachine.state;
     const continuingInProcess =
-      interruptedState.kind === 'recoverable' &&
-      interruptedState.sessionId === checkpoint.sessionId;
+      interruptedState.kind === 'recoverable' && interruptedState.sessionId === sessionId;
     if (continuingInProcess) {
       this.stateMachine.recover(recordedAt);
     } else {
-      this.stateMachine.start(checkpoint.sessionId, checkpoint.mode, recordedAt);
+      this.stateMachine.start(sessionId, mode, recordedAt);
     }
     if (existing !== undefined) {
       if (!continuingInProcess) {
@@ -309,7 +340,7 @@ export class RecorderCoordinator {
       this.repository.createActivity({
         id,
         name: 'Recovered hike',
-        mode: checkpoint.mode,
+        mode,
         lifecycle: 'recovered',
         startedAt: recordedAt,
         finishedAt: null,
@@ -317,7 +348,7 @@ export class RecorderCoordinator {
     }
     this.synchronizationDirty = true;
     await this.synchronizeUnlocked(recordedAt);
-    return this.repository.listActivities().find((activity) => activity.id === id) ?? null;
+    return this.repository.activityFor(id) ?? null;
   }
   private activeSessionId(): string {
     const state = this.stateMachine.state;
@@ -336,37 +367,52 @@ export class RecorderCoordinator {
       await this.tracker.readPendingBatches(),
       state.highestCommittedSequence,
     );
-    if (replay.gaps.length > 0) return state.highestCommittedSequence;
-    if (replay.observations.length === 0 && !this.synchronizationDirty) {
+    if (
+      replay.sessionId !== undefined &&
+      (replay.sessionId !== state.sessionId || replay.mode !== state.mode)
+    ) {
+      throw new Error('Tracking batch does not match the active session and mode');
+    }
+    // A gap can delay later samples, but it must never block an earlier complete batch.
+    const gap = replay.gaps[0];
+    const observations = gap
+      ? replay.observations.slice(0, gap.firstMissing - state.highestCommittedSequence - 1)
+      : replay.observations;
+    const highest = observations.at(-1)?.sequence ?? state.highestCommittedSequence;
+    if (!observations.length && !this.synchronizationDirty) {
       if (this.pendingAcknowledgement !== null) {
         await this.tracker.acknowledge(this.pendingAcknowledgement);
         this.pendingAcknowledgement = null;
       }
       return state.highestCommittedSequence;
     }
-    this.synchronizationDirty = true;
-    this.stateMachine.commit(replay.observations, recordedAt);
-    this.repository.appendSamples(
-      activityId(state.sessionId),
-      replay.observations.map((observation) => ({
-        activityId: activityId(state.sessionId),
-        segment: observation.segment ?? 1,
-        sequence: observation.sequence,
-        coordinate: observation.coordinate,
-        recordedAt: observation.recordedAt,
-        horizontalAccuracyM: observation.horizontalAccuracyM,
-        verticalAccuracyM: observation.verticalAccuracyM ?? null,
-        altitudeM: observation.altitudeM ?? null,
-        pressureKPa: observation.pressureKPa ?? null,
-        paused: observation.paused ?? (state.kind === 'paused' && !this.stoppedFromRecording),
-      })),
-    );
-    await this.persist(state.sessionId, replay.highestCommittedSequence);
+    if (observations.length) {
+      const id = activityId(state.sessionId);
+      // Only advance the replay cursor after storage accepts the entire batch.
+      this.repository.appendSampleBatch(
+        id,
+        observations.map((observation) => ({
+          activityId: id,
+          segment: observation.segment ?? 1,
+          sequence: observation.sequence,
+          coordinate: observation.coordinate,
+          recordedAt: observation.recordedAt,
+          horizontalAccuracyM: observation.horizontalAccuracyM,
+          verticalAccuracyM: observation.verticalAccuracyM ?? null,
+          altitudeM: observation.altitudeM ?? null,
+          pressureKPa: observation.pressureKPa ?? null,
+          paused: observation.paused ?? (state.kind === 'paused' && !this.stoppedFromRecording),
+        })),
+      );
+      this.stateMachine.commit(observations, recordedAt);
+      this.synchronizationDirty = true;
+    }
+    await this.persist(state.sessionId, highest);
     this.synchronizationDirty = false;
-    this.pendingAcknowledgement = replay.highestCommittedSequence;
-    await this.tracker.acknowledge(replay.highestCommittedSequence);
+    this.pendingAcknowledgement = highest;
+    await this.tracker.acknowledge(highest);
     this.pendingAcknowledgement = null;
-    return replay.highestCommittedSequence;
+    return highest;
   }
 
   private async finishUnlocked(
@@ -377,7 +423,8 @@ export class RecorderCoordinator {
     const sessionId = this.activeSessionId();
     // Stop sensors before any database work that may fail. Retain the stop result
     // so a retry drains the same sealed spool without trying to stop it twice.
-    const stopped = this.stopped ?? (await this.tracker.finish());
+    const stopped = this.stopped ?? { ...(await this.tracker.finish()), finishedAt };
+    finishedAt = stopped.finishedAt;
     if (!this.stopped) this.stoppedFromRecording = this.stateMachine.state.kind === 'recording';
     this.stopped = stopped;
     if (this.stateMachine.state.kind === 'recording') this.stateMachine.pause(finishedAt);
@@ -457,7 +504,7 @@ export class ActivityLibrary {
     activityIdValue: string,
     input: Omit<UserTrail, 'geometry' | 'private' | 'provenance' | 'revision'>,
   ): UserTrail {
-    const activity = this.list().find(({ id }) => id === activityIdValue);
+    const activity = this.repository.activityFor(activityIdValue);
     if (!activity) throw new Error('activity does not exist');
     const geometry = activity.samples
       .filter(({ paused }) => !paused)

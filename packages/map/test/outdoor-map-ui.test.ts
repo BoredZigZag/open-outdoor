@@ -199,6 +199,60 @@ async function selectPoint() {
     places().props.onPress({ nativeEvent: { features: [{ properties: { id: point.id } }] } }),
   );
 }
+it('does not show No matches during a pending or failed state search', async () => {
+  const retrySearch = vi.fn();
+  props = {
+    ...props,
+    section: 'search',
+    query: 'missing',
+    statePackages: { ...props.statePackages, searching: true, retrySearch },
+  };
+  await mount();
+  expect(JSON.stringify(root.toJSON())).toContain('Searching installed maps');
+  expect(JSON.stringify(root.toJSON())).not.toContain('No matches');
+  props = {
+    ...props,
+    statePackages: { ...props.statePackages, searching: false, searchFailed: true },
+  };
+  await act(async () => root.update(createElement(OutdoorMap, props)));
+  expect(JSON.stringify(root.toJSON())).not.toContain('No matches');
+  await act(async () =>
+    root.root
+      .findAllByType('button')
+      .find((b) => b.props.label === 'Retry search')!
+      .props.onPress(),
+  );
+  expect(retrySearch).toHaveBeenCalledOnce();
+  props = { ...props, statePackages: { ...props.statePackages, searchFailed: false } };
+  await act(async () => root.update(createElement(OutdoorMap, props)));
+  expect(JSON.stringify(root.toJSON())).toContain('No matches');
+});
+
+it('keeps local marker objects stable across viewport changes and prefers precise replacements', async () => {
+  await mount();
+  const local = places().props.data.features[0];
+  const precise = { ...point, id: 'other', properties: { ...point.properties, id: 'other' } };
+  const detail = {
+    summary: precise,
+    geometry: { type: 'Point' as const, coordinates: [-74, 42] },
+    geometryLimited: false,
+  };
+  props = { ...props, statePackages: { ...props.statePackages, detail } };
+  await act(async () => root.update(createElement(OutdoorMap, props)));
+  expect(places().props.data.features[0]).toBe(local);
+  expect(places().props.data.features).toHaveLength(2);
+  props = {
+    ...props,
+    statePackages: {
+      ...props.statePackages,
+      detail: { ...detail, summary: { ...point, bounds: [-73, 41, -73, 41] } },
+    },
+  };
+  await act(async () => root.update(createElement(OutdoorMap, props)));
+  expect(places().props.data.features).toHaveLength(1);
+  expect(places().props.data.features[0].geometry.coordinates).toEqual([-73, 41]);
+});
+
 it('ignores an old map query after a different place is selected', async () => {
   let release!: (value: unknown[]) => void;
   mocks.query.mockImplementationOnce(

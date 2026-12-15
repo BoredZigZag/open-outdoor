@@ -128,7 +128,14 @@ export class MemoryKeyValueStorage implements KeyValueStoragePort {
 
 export function assertCoordinate(value: Coordinate): Coordinate {
   const [longitude, latitude] = value;
-  if (longitude < -180 || longitude > 180 || latitude < -90 || latitude > 90) {
+  if (
+    !Number.isFinite(longitude) ||
+    !Number.isFinite(latitude) ||
+    longitude < -180 ||
+    longitude > 180 ||
+    latitude < -90 ||
+    latitude > 90
+  ) {
     throw new RangeError('coordinate is outside EPSG:4326 bounds');
   }
   return value;

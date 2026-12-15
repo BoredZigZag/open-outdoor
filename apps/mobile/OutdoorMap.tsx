@@ -584,36 +584,30 @@ export function OutdoorMap({
     selectionRequest.current++;
   }, [state.selectedFeatureId, statePackages.packages]);
 
-  const featureIndex = useMemo<OutdoorFeatureIndex>(
-    () => ({
-      schemaVersion: 1,
-
-      features: mergeStateSummaries(
-        [
-          ...bundledFeatures,
-
-          ...imports.datasets
-
-            .filter((dataset) => dataset.visible)
-
-            .flatMap((dataset) => dataset.index.features),
-        ],
-        [
-          ...statePlaces.features,
-          ...statePackages.results,
-          ...(statePackages.detail ? [statePackages.detail.summary] : []),
-        ],
-      ),
-    }),
-
-    [
-      bundledFeatures,
-      imports.datasets,
-      statePlaces.features,
-      statePackages.results,
-      statePackages.detail,
-    ],
+  // Imported catalogs can be large and do not change when the map pans.
+  const localById = useMemo(() => {
+    const entries = new Map<string, OutdoorFeatureSummary>();
+    for (const feature of bundledFeatures) entries.set(feature.id, feature);
+    for (const dataset of imports.datasets) {
+      if (!dataset.visible) continue;
+      for (const feature of dataset.index.features) entries.set(feature.id, feature);
+    }
+    return entries;
+  }, [bundledFeatures, imports.datasets]);
+  const localIndex = useMemo<OutdoorFeatureIndex>(
+    () => ({ schemaVersion: 1, features: [...localById.values()] }),
+    [localById],
   );
+  const stateById = useMemo(() => {
+    const entries = new Map(statePlaces.features.map((feature) => [feature.id, feature]));
+    for (const feature of statePackages.results) entries.set(feature.id, feature);
+    if (statePackages.detail)
+      entries.set(statePackages.detail.summary.id, statePackages.detail.summary);
+    return entries;
+  }, [statePlaces.features, statePackages.results, statePackages.detail]);
+  function featureFor(id: unknown) {
+    return typeof id === 'string' ? (stateById.get(id) ?? localById.get(id)) : undefined;
+  }
 
   const importedData = useMemo(
     () => ({
@@ -710,15 +704,8 @@ export function OutdoorMap({
 
   const [sourceLinkStatus, setSourceLinkStatus] = useState('');
 
-  const selectedFeature = useMemo(
-    () =>
-      state.selectedFeatureId === null
-        ? null
-        : featureIndex.features.find((feature) => feature.id === state.selectedFeatureId),
-    [featureIndex, state.selectedFeatureId],
-  );
   const selected =
-    selectedFeature ??
+    featureFor(state.selectedFeatureId) ??
     (selectedState.current?.feature.id === state.selectedFeatureId &&
     selectedState.current.packages === statePackages.packages
       ? selectedState.current.feature
@@ -782,13 +769,7 @@ export function OutdoorMap({
     moveCameraTo([...bounds]);
   }
 
-  const capturePlan = useMemo(
-    () =>
-      captured?.plannedFeatureId
-        ? featureIndex.features.find((feature) => feature.id === captured.plannedFeatureId)
-        : null,
-    [featureIndex, captured?.plannedFeatureId],
-  );
+  const capturePlan = featureFor(captured?.plannedFeatureId);
 
   const hikeMarkers = useMemo(
     () => ({
@@ -901,26 +882,25 @@ export function OutdoorMap({
 
   const [directionsStatus, setDirectionsStatus] = useState('');
 
-  const placeData = useMemo(
-    () =>
-      createOutdoorPlaceCollection(
-        {
-          schemaVersion: 1,
-          features: mergeStateSummaries(
-            [
-              ...bundledFeatures,
-              ...imports.datasets
-                .filter((entry) => entry.visible)
-                .flatMap((entry) => entry.index.features),
-            ],
-            precisePlaces,
-          ),
-        },
-        placeFilter,
-      ),
-
-    [bundledFeatures, imports.datasets, placeFilter, precisePlaces],
+  const localPlaces = useMemo(
+    () => createOutdoorPlaceCollection(localIndex, placeFilter),
+    [localIndex, placeFilter],
   );
+  const placeData = useMemo(() => {
+    if (!precisePlaces.length) return localPlaces;
+    const precise = createOutdoorPlaceCollection(
+      { schemaVersion: 1, features: precisePlaces },
+      placeFilter,
+    );
+    if (!localPlaces.features.length) return precise;
+    const replaced = new Set(precisePlaceIds);
+    return {
+      type: 'FeatureCollection' as const,
+      features: localPlaces.features
+        .filter((feature) => !replaced.has(feature.id))
+        .concat(precise.features),
+    };
+  }, [localPlaces, placeFilter, precisePlaces, precisePlaceIds]);
 
   const placeLayers = useMemo(() => createOutdoorPlaceLayerStyles(markerDensity), [markerDensity]);
   const selectionData = useMemo(
@@ -936,16 +916,19 @@ export function OutdoorMap({
   const legendCategories: readonly IoverlanderCategory[] =
     placeFilter === 'all' ? ioverlanderCategoryDefinitions.map((d) => d.id) : [placeFilter];
 
+  const localResults = useMemo(
+    () =>
+      section === 'search' && visible
+        ? searchOutdoorFeatureIndex(localIndex, query, 30, placeFilter)
+        : [],
+    [section, visible, localIndex, query, placeFilter],
+  );
   const results = useMemo(
     () =>
       section === 'search' && visible
-        ? mergeStateSummaries(
-            searchOutdoorFeatureIndex(featureIndex, query, 30, placeFilter),
-            statePackages.results,
-          ).slice(0, 30)
+        ? mergeStateSummaries(localResults, statePackages.results).slice(0, 30)
         : [],
-
-    [section, visible, featureIndex, query, placeFilter, statePackages.results],
+    [section, visible, localResults, statePackages.results],
   );
 
   const track = useMemo(
@@ -1198,7 +1181,22 @@ export function OutdoorMap({
             </View>
           ) : null}
           {!query.trim() && !noCatalogs ? <FieldArt scene="dawn" height={180} /> : null}
-          {query.trim() ? (
+          {statePackages.searchFailed ? (
+            <View style={{ gap: 8 }}>
+              <Text accessibilityLiveRegion="polite">
+                Could not search installed state maps. Results may be incomplete.
+              </Text>
+              <ProductButton
+                label="Retry search"
+                hint="Search the installed state maps again"
+                onPress={statePackages.retrySearch}
+              />
+            </View>
+          ) : statePackages.searching ? (
+            <Text accessibilityLiveRegion="polite" style={{ color: palette.muted }}>
+              Searching installed maps…
+            </Text>
+          ) : query.trim() && !noCatalogs ? (
             <Text accessibilityLiveRegion="polite" style={{ color: palette.muted, fontSize: 14 }}>
               {results.length}
               {results.length === 30 ? '+' : ''} results
@@ -1221,7 +1219,11 @@ export function OutdoorMap({
               />
             );
           })}
-          {!noCatalogs && query.trim() && results.length === 0 ? (
+          {!noCatalogs &&
+          !statePackages.searching &&
+          !statePackages.searchFailed &&
+          query.trim() &&
+          results.length === 0 ? (
             <View style={{ paddingVertical: 32, gap: 16 }}>
               <Text style={{ fontSize: 23 }}>No matches</Text>
               <Text>Try another name or category.</Text>
@@ -1283,7 +1285,7 @@ export function OutdoorMap({
                     const id = features.find((feature) => feature.properties?.kind !== 'boundary')
                       ?.properties?.id;
 
-                    const feature = featureIndex.features.find((candidate) => candidate.id === id);
+                    const feature = featureFor(id);
 
                     if (feature) select(feature);
                     else if (typeof id === 'string' && statePackages.ready)
@@ -1382,7 +1384,7 @@ export function OutdoorMap({
 
                   const id = properties?.id;
 
-                  const feature = featureIndex.features.find((candidate) => candidate.id === id);
+                  const feature = featureFor(id);
 
                   if (feature) select(feature);
                 }}

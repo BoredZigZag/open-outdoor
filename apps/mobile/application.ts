@@ -78,7 +78,14 @@ export class NativeTrackerAdapter implements ProductionTrackerAdapter {
     this.sessionId = inspection.sessionId;
     this.mode = inspection.mode;
     this.paused = false;
-    this.acknowledged = await nativeSpikes.trackingCheckpoint(inspection.sessionId);
+    try {
+      this.acknowledged = await nativeSpikes.trackingCheckpoint(inspection.sessionId);
+    } catch (error) {
+      // Recovery starts sensors before the database read. Close without sealing so it can be retried.
+      await nativeSpikes.stopTracking();
+      this.sessionId = null;
+      throw error;
+    }
     return checkpoint(inspection, this.acknowledged);
   }
 

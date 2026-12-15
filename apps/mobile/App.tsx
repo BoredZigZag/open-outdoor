@@ -340,6 +340,16 @@ function AppContent({
     };
   }, [application, recorderState]);
 
+  function showPausedSession() {
+    const state = application?.recorder.stateMachine.state;
+    if (!application || state?.kind !== 'paused') return;
+    const activity = application.repository.activityFor(`activity-${state.sessionId}`);
+    if (activity) showStoredCapture(application, activity, 'paused');
+    setMode(state.mode);
+    setRecovery(null);
+    setRecorderState('paused');
+  }
+
   async function start(name = 'Recorded hike', plannedFeatureId?: string): Promise<boolean> {
     if (captureOperation.current) return false;
 
@@ -369,12 +379,7 @@ function AppContent({
       return true;
     } catch (error) {
       setStatus('Start failed: ' + errorMessage(error));
-      const state = application?.recorder.stateMachine.state;
-      if (application && state?.kind === 'paused') {
-        const activity = application.repository.activityFor(`activity-${state.sessionId}`);
-        if (activity) showStoredCapture(application, activity, 'paused');
-        setRecorderState('paused');
-      }
+      showPausedSession();
 
       return false;
     } finally {
@@ -526,6 +531,7 @@ function AppContent({
       );
     } catch (error) {
       setStatus('Recovery failed: ' + errorMessage(error));
+      showPausedSession();
     } finally {
       captureOperation.current = false;
 
