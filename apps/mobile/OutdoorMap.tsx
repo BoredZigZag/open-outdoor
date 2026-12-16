@@ -84,6 +84,7 @@ import {
   ProductButton,
   ProductCard,
   ProductDisclosure,
+  ProductIcon,
   ProductIconButton,
   ProductRow,
   OriginBadge,
@@ -425,6 +426,76 @@ function PlaceKey({
   );
 }
 
+/** Keep a 52-point touch target around a smaller visible pill. The row scrolls at large text sizes. */
+function MapChip({
+  label,
+  hint,
+  selected,
+  menu,
+  layers,
+  onPress,
+}: {
+  label: string;
+  hint: string;
+  selected?: boolean;
+  menu?: boolean;
+  layers?: boolean;
+  onPress: () => void;
+}) {
+  const p = usePalette();
+  const [focused, setFocused] = useState(false);
+  const floating = menu || layers;
+  const color = selected ? p.onAccent : p.text;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityHint={hint}
+      accessibilityState={{ selected }}
+      onPress={onPress}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      style={{ minHeight: 52, minWidth: 52, justifyContent: 'center' }}
+    >
+      {({ pressed }) => (
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 5,
+            borderRadius: 24,
+            minHeight: 34,
+            paddingHorizontal: floating ? 12 : 8,
+            paddingVertical: 4,
+            backgroundColor: selected ? p.accent : pressed ? p.selected : p.surface,
+            borderColor: focused
+              ? p.focus
+              : selected
+                ? p.accent
+                : p === palettes['high-contrast']
+                  ? p.border
+                  : p.rule,
+            borderWidth: focused ? 2 : 1,
+            ...(floating
+              ? {
+                  shadowColor: '#0b3026',
+                  shadowOpacity: 0.15,
+                  shadowRadius: 5,
+                  shadowOffset: { width: 0, height: 2 },
+                }
+              : {}),
+          }}
+        >
+          {layers ? <ProductIcon name="layers" color={color} size={17} /> : null}
+          <Text style={{ color, fontWeight: '600', fontSize: 14 }}>{label}</Text>
+          {menu ? <Text style={{ color, fontSize: 12 }}>▾</Text> : null}
+        </View>
+      )}
+    </Pressable>
+  );
+}
+
 export function OutdoorMap({
   adapter,
   topInset = 0,
@@ -466,7 +537,7 @@ export function OutdoorMap({
   placeFilter: OutdoorPlaceFilter;
   onPlaceFilterChange: (value: OutdoorPlaceFilter) => void;
   statePackages: StatePackagesService;
-  coverage: [number, number, number, number] | null;
+  coverage: [number, number, number, number] | 'hike' | null;
   onCoverageShown: () => void;
   onOpenMaps: () => void;
   onOpenSettings: () => void;
@@ -535,7 +606,20 @@ export function OutdoorMap({
     setSheet(null);
     selectionRequest.current++;
   }, [visible, section]);
-  const { width, height, fontScale } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
+  const [mapHeight, setMapHeight] = useState(height);
+  const [cardHeight, setCardHeight] = useState(110);
+  // Reserve space for the recording banner, controls and bottom card. Leave a
+  // usable viewport even in landscape or with unusually large text.
+  const hikePadding = useMemo(
+    () => ({
+      top: Math.min(mapControlsTop, mapHeight * 0.42),
+      right: 78,
+      bottom: Math.min(cardHeight + 16, mapHeight * 0.42),
+      left: 28,
+    }),
+    [mapControlsTop, mapHeight, cardHeight],
+  );
   const [viewport, setViewport] = useState<StatePlaceViewport | null>(null);
   const statePlaces = useStatePackagePlaces(statePackages.packages, mapActive ? viewport : null);
   const useRegionalDetail = regionalBasemapCoversViewport(
@@ -758,7 +842,9 @@ export function OutdoorMap({
 
     if (!bounds) return;
 
-    moveCameraTo([...bounds]);
+    setSheet(null);
+    setFollowUser(false);
+    fitCamera([...bounds], 16, hikePadding);
   }
 
   const capturePlan = featureFor(captured?.plannedFeatureId);
@@ -872,10 +958,22 @@ export function OutdoorMap({
 
   useEffect(() => {
     if (!mapActive || !loaded || failed || !coverage || !camera.current) return;
+    if (coverage === 'hike') {
+      if (!captured?.display.bounds) return;
+      fitCamera([...captured.display.bounds], 16, hikePadding);
+    } else fitCamera(coverage, 14, 25);
     setFollowUser(false);
-    fitCamera(coverage, 14, 25);
     onCoverageShown();
-  }, [mapActive, loaded, failed, coverage, fitCamera, onCoverageShown]);
+  }, [
+    mapActive,
+    loaded,
+    failed,
+    coverage,
+    captured?.display.bounds,
+    hikePadding,
+    fitCamera,
+    onCoverageShown,
+  ]);
 
   const [directionsStatus, setDirectionsStatus] = useState('');
 
@@ -1149,7 +1247,12 @@ export function OutdoorMap({
               fontSize: 17,
             }}
           />
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>
+          <ScrollView
+            horizontal
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ gap: 4 }}
+            style={{ flexGrow: 0, marginVertical: -8 }}
+          >
             {(
               [
                 ['all', 'All'],
@@ -1158,9 +1261,8 @@ export function OutdoorMap({
                 ['water', 'Water'],
               ] as const
             ).map(([value, label]) => (
-              <ProductButton
+              <MapChip
                 key={value}
-                variant="segment"
                 label={label}
                 hint="Filter the map and search results"
                 selected={placeFilter === value}
@@ -1170,7 +1272,7 @@ export function OutdoorMap({
                 }}
               />
             ))}
-          </View>
+          </ScrollView>
           <ProductButton
             icon="filter"
             label={
@@ -1258,6 +1360,7 @@ export function OutdoorMap({
               key={`${regionalOverviewUri}-${mapGeneration}`}
 
               ref={mapView}
+              onLayout={(event) => setMapHeight(event.nativeEvent.layout.height)}
 
               style={{ flex: 1 }}
 
@@ -1568,6 +1671,11 @@ export function OutdoorMap({
 
               <GeoJSONSource id="recorded-track" data={track}>
                 <Layer
+                  id="recorded-casing"
+                  type="line"
+                  paint={{ 'line-color': palette.surface, 'line-width': 7 }}
+                />
+                <Layer
                   id="recorded-line"
 
                   type="line"
@@ -1680,41 +1788,41 @@ export function OutdoorMap({
               </View>
               <ProductIconButton label="Settings" icon="settings" onPress={onOpenSettings} />
             </View>
-            {fontScale > 1.4 || width < 360 ? (
-              <ProductButton
-                icon="layers"
-                label="Map tools"
-                hint="Categories, layers and marker detail"
-                onPress={() => setSheet('tools')}
+            <ScrollView
+              horizontal
+              style={{ flexGrow: 0, marginTop: -6, marginHorizontal: -6 }}
+              contentContainerStyle={{ gap: 7, paddingHorizontal: 6 }}
+            >
+              <MapChip
+                label="Places"
+                menu
+                selected={placeFilter !== 'all'}
+                hint="Choose which places appear on the map"
+                onPress={() => {
+                  setOpenMenu('places');
+                  setSheet('tools');
+                }}
               />
-            ) : (
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                <ProductButton
-                  label={placeFilter === 'all' ? 'All places' : 'Categories'}
-                  hint="Choose which places appear on the map"
-                  onPress={() => {
-                    setOpenMenu('places');
-                    setSheet('tools');
-                  }}
-                />
-                <ProductButton
-                  icon="layers"
-                  label="Layers"
-                  hint="Show or hide installed public packages and private data"
-                  onPress={onOpenMaps}
-                />
-                <ProductButton
-                  label="Detail"
-                  hint="Change marker density"
-                  onPress={() => {
-                    setOpenMenu('density');
-                    setSheet('tools');
-                  }}
-                />
-              </View>
-            )}
+              <MapChip
+                layers
+                label="Layers"
+                hint="Show or hide installed public packages and private data"
+                onPress={onOpenMaps}
+              />
+              <MapChip
+                label="Detail"
+                menu
+                selected={markerDensity !== 'automatic'}
+                hint="Change marker density"
+                onPress={() => {
+                  setOpenMenu('density');
+                  setSheet('tools');
+                }}
+              />
+            </ScrollView>
           </View>
           <View
+            onLayout={(event) => setCardHeight(event.nativeEvent.layout.height)}
             style={{
               position: 'absolute',
               bottom: width >= 800 ? 16 : 0,
@@ -1832,7 +1940,13 @@ export function OutdoorMap({
               ) : captured ? (
                 <ProductRow
                   title={captured.name}
-                  subtitle={`${captured.state} · Private`}
+                  subtitle={
+                    captured.display.bounds
+                      ? `${captured.state} · Private`
+                      : captured.state === 'recording'
+                        ? 'Waiting for GPS'
+                        : 'No usable GPS positions'
+                  }
                   icon="track"
                   onPress={() => setSheet('detail')}
                 />
@@ -2223,8 +2337,9 @@ export function OutdoorMap({
                     />
                   ) : (
                     <Text>
-                      Waiting for the first usable captured position. Keep recording; the path and
-                      profile will appear here.
+                      {captured.state === 'recording'
+                        ? 'Waiting for GPS. The path will appear after a usable position is recorded.'
+                        : 'This hike has no usable GPS positions.'}
                     </Text>
                   )
                 ) : null}

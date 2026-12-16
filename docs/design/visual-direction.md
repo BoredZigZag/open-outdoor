@@ -4,6 +4,10 @@
 
 ![Wide Explore with an illustrative preserve and campground](app-desktop-current.png)
 
+## Design reviews
+
+Open the [first-pass preview](Open%20Outdoor.html) or the [Field Atlas II preview](Second%20Pass/Open%20Outdoor.html) locally in a browser. The [second-pass review guide](Second%20Pass/Review%20guide.md) walks through the interactive examples. Each preview sits alongside its original screenshots.
+
 ## Identity
 
 The gold sun rises above overlapping ridges. The lower peak reflects them in water. Use the [original mark and opaque app icon](../../apps/mobile/assets/README.md) with clear space. Set the name as **Open Outdoor**. Field Atlas II names the visual system.
@@ -14,9 +18,9 @@ Seven locally bundled landscape prints carry the identity into Track, Saved, pla
 
 ## Navigation and discovery
 
-- Explore fills the screen above the bottom navigation. Search and Settings float over the map; categories, layers, and marker detail remain nearby. Place selection opens a compact preview. Place evidence, notes, tools, and the legend use separate scrolling system sheets.
-- Search uses flat place rows and retained query/category state. Categories filter local and installed-package results before the result limit. Going through Settings or another tab preserves the mounted map, selection, filters, and camera.
-- Track pairs a daylight or night print with elapsed time, distance, ascent, average speed and GPS quality. The elevation strip uses recorded heights and leaves gaps across pauses and missing samples. Expand Recorded path for the actual trace. Recording mode and location explanations stay secondary. Pause, resume, recovery, and discard retain their existing recorder behavior. Finish opens a review; Save hike performs the durable finish operation. Failed saves remain available for retry.
+- Explore fills the screen above the bottom navigation. Search and Settings float above a compact row of Places, Layers and Detail controls. Place selection opens a compact preview. Place evidence, notes, tools, and the legend use separate scrolling system sheets.
+- Search keeps All, Campsites, Wild and Water on one row that scrolls horizontally for larger text. It uses flat place rows and retained query/category state. Categories filter local and installed-package results before the result limit. Going through Settings or another tab preserves the mounted map, selection, filters, and camera.
+- Track pairs a daylight or night print with elapsed time, distance, ascent, average speed and GPS quality. The elevation strip uses recorded heights and leaves gaps across pauses and missing samples. Expand Recorded path for the actual trace. Recording mode and location explanations stay secondary. Pause, resume, recovery, and discard retain their existing recorder behavior. Finish opens a review. Save hike commits the recording. Discard hike asks for confirmation before deleting it. A failed save can be retried or discarded. Map frames the recorded path once a usable fix arrives.
 - Saved separates hikes from places. The first hike appears on an illustrated cover with its name, date, distance and time. Its path remains available in a disclosure. Bookmarks share the protected journal with notes and check-ins. Removing a bookmark preserves those records. Notes and check-ins open directly and remain available after their map package is removed. Empty states lead directly to recording or exploration.
 - Explore, Search, Track, and Saved remain labeled and reachable. Navigation occupies its own bottom safe-area row; content scrolls above it.
 

@@ -37,15 +37,20 @@ export function RecordedPathPreview({ display }: { display: RecordedHikeDisplay 
   const bounds = display?.bounds;
   const height = 180;
   const segments: { x: number; y: number; length: number; angle: number }[] = [];
-  if (bounds && points.length > 1) {
+  let lastPosition: readonly number[] | undefined;
+  if (bounds && points.length) {
     const longitudeScale = Math.cos((((bounds[1] + bounds[3]) / 2) * Math.PI) / 180);
-    const dx = Math.max(0.00001, (bounds[2] - bounds[0]) * longitudeScale);
-    const dy = Math.max(0.00001, bounds[3] - bounds[1]);
-    const scale = Math.min(Math.max(1, width - 48) / dx, (height - 48) / dy);
+    const dx = (bounds[2] - bounds[0]) * longitudeScale;
+    const dy = bounds[3] - bounds[1];
+    const scale = Math.min(
+      Math.max(1, width - 48) / Math.max(0.00001, dx),
+      (height - 48) / Math.max(0.00001, dy),
+    );
     const xy = (point: readonly number[]) => [
       (width - dx * scale) / 2 + (point[0]! - bounds[0]) * longitudeScale * scale,
       (height - dy * scale) / 2 + (bounds[3] - point[1]!) * scale,
     ];
+    lastPosition = xy(points[points.length - 1]!);
     const step = Math.max(1, Math.ceil(points.length / 120));
     for (let i = step; i < points.length + step; i += step) {
       const end = Math.min(i, points.length - 1);
@@ -94,12 +99,26 @@ export function RecordedPathPreview({ display }: { display: RecordedHikeDisplay 
           }}
         />
       ))}
-      {points.length < 2 ? (
+      {lastPosition ? (
+        <View
+          style={{
+            position: 'absolute',
+            left: lastPosition[0]! - 6,
+            top: lastPosition[1]! - 6,
+            width: 12,
+            height: 12,
+            borderRadius: 6,
+            backgroundColor: p.accent,
+            borderWidth: 2,
+            borderColor: p.surface,
+          }}
+        />
+      ) : (
         <View style={{ alignItems: 'center', gap: 12 }}>
           <ProductIcon name="explore" color={p.accent} size={40} />
-          <Text style={{ color: p.muted }}>Your path appears here</Text>
+          <Text style={{ color: p.muted }}>No recorded positions yet</Text>
         </View>
-      ) : null}
+      )}
     </View>
   );
 }

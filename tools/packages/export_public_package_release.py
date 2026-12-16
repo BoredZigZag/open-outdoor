@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build integrity-checked, per-state archives for a public GitHub Release."""
+"""Build integrity-checked, per-state archives for the public-packages directory in Git."""
 
 from __future__ import annotations
 
@@ -7,12 +7,18 @@ import argparse
 import hashlib
 import json
 import os
+import re
+import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
-MAX_RELEASE_ASSET_BYTES = 2 * 1024 * 1024 * 1024
+PACKAGE_DIRECTORY = ROOT / "public-packages" / "US"
+PUBLIC_FILE = re.compile(
+    r"(?:inventory|loader-inventory)\.json|[A-Z]{2}/(?:manifest\.json|DATA_NOTICES\.md|"
+    r"outdoors\.geojson|index\.json|state\.sqlite|parts/outdoors-[0-9]+\.geojson)"
+)
 
 
 def sha256_file(path: Path) -> tuple[int, str]:
@@ -66,7 +72,8 @@ def build_release_assets(backup_release: Path, output: Path) -> dict[str, Any]:
         raise ValueError("Public backup receipt has no file inventory")
     by_file: dict[str, dict[str, Any]] = {}
     for descriptor in descriptors:
-        rel = safe_relative_path(descriptor.get("file", ""))
+        if not PUBLIC_FILE.fullmatch(descriptor.get("file", "")):
+            raise ValueError("Unexpected public backup file")
         if (
             not isinstance(descriptor.get("bytes"), int)
             or descriptor["bytes"] < 0
@@ -97,10 +104,13 @@ def build_release_assets(backup_release: Path, output: Path) -> dict[str, Any]:
             for name, descriptor in by_file.items()
             if name.startswith(f"{code}/")
         )
-        required = {f"{code}/{name}" for name in ("manifest.json", "DATA_NOTICES.md")}
+        required = {
+            f"{code}/{name}"
+            for name in ("manifest.json", "DATA_NOTICES.md", "outdoors.geojson", "index.json", "state.sqlite")
+        }
         present = {name for name, _ in state_entries}
         if not required.issubset(present):
-            raise ValueError(f"{code}: public manifest and notices are required")
+            raise ValueError(f"{code}: incomplete public package")
         manifest_path = verify_source(
             f"{code}/manifest.json", by_file[f"{code}/manifest.json"]
         )
@@ -128,8 +138,6 @@ def build_release_assets(backup_release: Path, output: Path) -> dict[str, Any]:
             if sorted(archive.namelist()) != [name for name, _ in state_entries]:
                 raise ValueError(f"Archive file list mismatch: {archive_name}")
         size, digest = sha256_file(archive_path)
-        if size >= MAX_RELEASE_ASSET_BYTES:
-            raise ValueError(f"{archive_name} exceeds GitHub's per-asset size limit")
         assets.append(
             {
                 "name": archive_name,
@@ -191,8 +199,6 @@ def build_release_assets(backup_release: Path, output: Path) -> dict[str, Any]:
         size, digest = sha256_file(path)
         assets.append({"name": path.name, "bytes": size, "sha256": digest, "files": 1})
 
-    if len(assets) > 1000:
-        raise ValueError("Release exceeds GitHub's 1000-asset limit")
     return {
         "output": str(output),
         "sourceBackupFingerprint": receipt["fingerprint"],
@@ -201,23 +207,42 @@ def build_release_assets(backup_release: Path, output: Path) -> dict[str, Any]:
     }
 
 
+def export_to_repository(backup: Path) -> dict[str, Any]:
+    """Validate the entire set before replacing any tracked file. Keep stable paths per state."""
+    scratch = ROOT / ".scratch"
+    scratch.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=scratch) as directory:
+        staged = Path(directory) / "US"
+        result = build_release_assets(backup, staged)
+        if PACKAGE_DIRECTORY.resolve() != PACKAGE_DIRECTORY:
+            raise ValueError("Public package destination must not be redirected")
+        PACKAGE_DIRECTORY.mkdir(parents=True, exist_ok=True)
+        for asset in result["assets"]:
+            name = asset["name"]
+            os.replace(staged / name, PACKAGE_DIRECTORY / name)
+        return {**result, "output": str(PACKAGE_DIRECTORY)}
+
+
 def main() -> None:
-    settings = load_settings()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--backup-release",
         type=Path,
-        default=Path(settings["publicRelease"]),
         help="completed public backup release; defaults to ignored local settings",
     )
     parser.add_argument(
         "--output",
         type=Path,
-        default=ROOT / ".scratch" / "public-github-release",
-        help="folder for per-state release archives",
+        help="optional fresh directory for a verification run outside the tracked package set",
     )
     arguments = parser.parse_args()
-    print(json.dumps(build_release_assets(arguments.backup_release, arguments.output), indent=2))
+    backup = arguments.backup_release or Path(load_settings()["publicRelease"])
+    result = (
+        build_release_assets(backup, arguments.output)
+        if arguments.output
+        else export_to_repository(backup)
+    )
+    print(json.dumps(result, indent=2))
 
 
 if __name__ == "__main__":

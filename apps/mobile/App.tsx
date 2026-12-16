@@ -143,7 +143,7 @@ function AppContent({
   const [query, setQuery] = useState('');
   const [placeFilter, setPlaceFilter] = useState<OutdoorPlaceFilter>('all');
   const statePackages = useStatePackages(query, placeFilter);
-  const [coverage, setCoverage] = useState<[number, number, number, number] | null>(null);
+  const [coverage, setCoverage] = useState<[number, number, number, number] | 'hike' | null>(null);
   const scroll = useRef<ScrollViewInstance>(null);
 
   function showCoverage(bounds: [number, number, number, number]) {
@@ -237,10 +237,18 @@ function AppContent({
     const activity = application.repository.activityFor(id);
     if (activity?.lifecycle !== 'finished') return;
     const display = showStoredCapture(application, activity, 'saved');
-    if (display.bounds) showCoverage([...display.bounds]);
-    else setSection('explore');
+    setCoverage(display.bounds ? 'hike' : null);
+    setSection('explore');
 
     setStatus('Saved private hike opened on the map.');
+  }
+
+  function openTrackMap() {
+    if (captureView) {
+      map.setSelectedFeature(captureView.plannedFeatureId ?? null);
+      setCoverage(captureView.display.bounds || recorderState === 'recording' ? 'hike' : null);
+    }
+    setSection('explore');
   }
 
   async function drainPausedCapture(): Promise<void> {
@@ -631,40 +639,43 @@ function AppContent({
     }
   }
 
+  async function discard(): Promise<void> {
+    if (!application || captureOperation.current) return;
+    captureOperation.current = true;
+    setCaptureBusy(true);
+    try {
+      if (recorderState === 'recoverable') {
+        await nativeSpikes.discardRecoverableTrackingSession();
+      } else {
+        if (!captureView) throw new Error('No recording available');
+        await application.recorder.discard(captureView.id);
+      }
+      setFinishReview(false);
+      setRecorderState('idle');
+      setCaptureView(null);
+      captureMetadata.current = null;
+      map.setActiveTrack([]);
+      setCoverage(null);
+      setStatus('Recording discarded.');
+    } catch (error) {
+      if (application.recorder.finishPending) {
+        setRecorderState('stopped');
+        refreshCapturedDisplay('stopped');
+      }
+      setStatus('Discard failed: ' + errorMessage(error));
+    } finally {
+      captureOperation.current = false;
+      setCaptureBusy(false);
+    }
+  }
+
   function confirmDiscard(): void {
     Alert.alert(
-      'Discard interrupted recording?',
-
-      'This action cannot be undone. Saved activities are not affected.',
-
+      recorderState === 'recoverable' ? 'Discard interrupted recording?' : 'Discard this hike?',
+      'This permanently deletes this recording. Your saved hikes will be kept.',
       [
         { text: 'Cancel', style: 'cancel' },
-
-        {
-          text: 'Discard recording',
-
-          style: 'destructive',
-
-          onPress: () => {
-            void nativeSpikes
-
-              .discardRecoverableTrackingSession()
-
-              .then(() => {
-                setRecorderState('idle');
-
-                setCaptureView(null);
-
-                captureMetadata.current = null;
-
-                map.setActiveTrack([]);
-
-                setStatus('Interrupted recording discarded.');
-              })
-
-              .catch((error: unknown) => setStatus('Discard failed: ' + errorMessage(error)));
-          },
-        },
+        { text: 'Discard recording', style: 'destructive', onPress: discard },
       ],
     );
   }
@@ -815,7 +826,7 @@ function AppContent({
             {!settingsOpen && section === 'track' ? (
               <RecordingScreen
                 onSettings={openSettings}
-                onMap={() => setSection('explore')}
+                onMap={openTrackMap}
                 capture={capture}
                 mode={mode}
                 onMode={setMode}
@@ -1090,7 +1101,11 @@ function AppContent({
           section={settingsOpen ? null : section}
           onChange={(next) => {
             setSettingsOpen(false);
-            setSection(next);
+            if (section === 'track' && next === 'explore' && active) openTrackMap();
+            else {
+              setCoverage(null);
+              setSection(next);
+            }
           }}
         />
       </SafeAreaView>
@@ -1109,7 +1124,6 @@ function AppContent({
         onClose={() => setFinishReview(false)}
       >
         <OriginBadge origin="user" />
-        <RecordedPathPreview display={captureView?.display ?? null} />
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
           <ProductMetric
             label="Distance"
@@ -1126,7 +1140,7 @@ function AppContent({
         </View>
         <Text>
           {recorderState === 'stopped'
-            ? 'Recording stopped. Retry saving this hike on your device.'
+            ? 'Recording stopped. Retry saving or discard this hike.'
             : 'Save this hike on your device.'}
         </Text>
         <AccessibleButton
@@ -1156,7 +1170,15 @@ function AppContent({
           disabled={captureBusy}
           onPress={() => setFinishReview(false)}
         />
-        <Text accessibilityLiveRegion="polite">{status.includes('failed') ? status : ''}</Text>
+        <AccessibleButton
+          label="Discard hike…"
+          hint="Ask for confirmation before deleting this recording without saving"
+          destructive
+          disabled={captureBusy}
+          onPress={confirmDiscard}
+        />
+        {status.includes('failed') ? <Text accessibilityLiveRegion="polite">{status}</Text> : null}
+        <RecordedPathPreview display={captureView?.display ?? null} />
       </ProductSheet>
     </View>
   );

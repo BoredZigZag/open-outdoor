@@ -103,6 +103,15 @@ try {
         await page.evaluate(() => {
           document.documentElement.style.fontSize = '17px';
         });
+        if (section === 'Explore' || section === 'Search') {
+          const row = page.locator('.quick-row');
+          assert(
+            await row.evaluate((el) => el.scrollWidth <= el.clientWidth),
+            `${width} ${section} quick controls fit in one row`,
+          );
+          const labels = await row.locator('button').allTextContents();
+          assert.equal(labels.length, section === 'Search' ? 4 : 3);
+        }
         await page.screenshot({
           path: resolve(output, `${width}-${value}-${section.toLowerCase()}.png`),
         });
@@ -140,7 +149,8 @@ try {
   await page.keyboard.press('Enter');
   assert(await page.locator('#surface').evaluate((element) => element === document.activeElement));
   await page.locator('nav').getByRole('button', { name: 'Search', exact: true }).click();
-  await page.getByLabel('Categories', { exact: true }).selectOption('camp');
+  await page.getByRole('button', { name: 'Campsites', exact: true }).click();
+  assert.equal(await page.locator('#kind').inputValue(), 'camp');
   await page.locator('#results button').first().click();
   await page.getByRole('button', { name: 'Bookmark Pine Lake Camp' }).click();
   await page.locator('nav [data-section="saved"]').click();

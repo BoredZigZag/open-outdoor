@@ -3,6 +3,7 @@ import { act, create } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const native = vi.hoisted(() => ({
+  alert: vi.fn(),
   available: false,
   loadError: 'Synthetic unavailable build',
   inspectTrackingSession: vi.fn(async () => null),
@@ -17,7 +18,7 @@ vi.mock('../../../apps/mobile/node_modules/react-native', () => ({
   AppState: { currentState: 'inactive', addEventListener: () => ({ remove: () => {} }) },
   StyleSheet: { create: (value: unknown) => value },
   useColorScheme: () => 'light',
-  Alert: {},
+  Alert: { alert: native.alert },
 }));
 vi.mock('../../../apps/mobile/node_modules/react-native-safe-area-context', () => ({
   SafeAreaProvider: 'safe-provider',
@@ -243,7 +244,8 @@ it('loads only the requested saved hike and frames its track on Explore', async 
   await act(async () => root.root.findByType('navigation').props.onChange('saved'));
   expect(read).toHaveBeenCalledExactlyOnceWith('hike');
   await act(async () => root.root.findByType('pressable').props.onPress());
-  expect(root.root.findByType('map').props.coverage).toEqual([-74, 42, -74, 42]);
+  expect(root.root.findByType('map').props.coverage).toBe('hike');
+  expect(root.root.findByType('map').props.capture.view.display.bounds).toEqual([-74, 42, -74, 42]);
   expect(root.root.findByType('navigation').props.section).toBe('explore');
   expect(snapshot).not.toHaveBeenCalled();
 });
@@ -395,4 +397,48 @@ it('reviews before saving, keeps recording on return, and retains a failed save 
   expect(cover.props.disabled).toBe(false);
   expect(cover.findAllByType('image')).toHaveLength(1);
   expect(cover.props.onPress).toEqual(expect.any(Function));
+});
+
+it('requires confirmation to discard from the finish sheet and clears the recorded path', async () => {
+  native.available = true;
+  const repository = new InMemoryPrivateRepository();
+  const activity = repository.createActivity({
+    id: 'activity-live',
+    name: 'Walk',
+    lifecycle: 'recording',
+    mode: 'balanced',
+    startedAt: '2026-10-03T12:00:00Z',
+    finishedAt: null,
+  });
+  const recorder = { start: async () => activity, discard: vi.fn(), finish: vi.fn() };
+  vi.mocked(createMobileApplication).mockImplementation(
+    async (map) => ({ map, repository, recorder }) as never,
+  );
+  await act(async () => {
+    root = create(createElement(App));
+  });
+  const map = root.root.findByType('map');
+  const capture = () => map.props.capture;
+  await act(async () => {
+    await capture().onStart();
+  });
+  await act(async () => {
+    await capture().onFinish();
+  });
+  const discard = () =>
+    root.root
+      .findAllByType('button')
+      .find((b) => b.props.label === 'Discard hike…')!
+      .props.onPress();
+  await act(async () => discard());
+  expect(native.alert.mock.lastCall?.[2][0].style).toBe('cancel');
+  expect(recorder.discard).not.toHaveBeenCalled();
+  expect(capture().state).toBe('recording');
+  await act(async () => native.alert.mock.lastCall?.[2][1].onPress());
+  expect(recorder.discard).toHaveBeenCalledExactlyOnceWith(activity.id);
+  expect(recorder.finish).not.toHaveBeenCalled();
+  expect(map.props.adapter.setActiveTrack).toHaveBeenLastCalledWith([]);
+  expect(capture().state).toBe('idle');
+  expect(capture().view).toBeNull();
+  expect(root.root.findAllByType('sheet')).toHaveLength(0);
 });

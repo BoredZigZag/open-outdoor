@@ -431,8 +431,8 @@ it('uses one sheet for tools, legend, details and notes, and clears it when leav
   const sheet = () => root.root.findByType('sheet');
   await act(async () =>
     root.root
-      .findAllByType('button')
-      .find((node) => node.props.label === 'All places')!
+      .findAllByType('pressable')
+      .find((node) => node.props.accessibilityLabel === 'Places')!
       .props.onPress(),
   );
   expect(sheet().props.title).toBe('Map tools');
@@ -703,4 +703,90 @@ it('keeps restricted campsite directions disabled and bookmarks the same indexed
     bookmarked: true,
     note: '',
   });
+});
+
+it('keeps Search quick filters in one scrollable row and selects Campsites', async () => {
+  props.section = 'search';
+  await mount();
+  const row = root.root.findAllByType('scroll').find((node) => node.props.horizontal)!;
+  const filters = row.findAllByType('pressable');
+  expect(filters.map((node) => node.props.accessibilityLabel)).toEqual([
+    'All',
+    'Campsites',
+    'Wild',
+    'Water',
+  ]);
+  await act(async () => filters[1]!.props.onPress());
+  expect(props.onPlaceFilterChange).toHaveBeenCalledWith('campsite');
+});
+
+it('provides the approved three quick controls on Explore', async () => {
+  await mount();
+  const row = root.root.findAllByType('scroll').find((node) => node.props.horizontal)!;
+  const chips = row.findAllByType('pressable');
+  expect(chips.map((node) => node.props.accessibilityLabel)).toEqual([
+    'Places',
+    'Layers',
+    'Detail',
+  ]);
+  await act(async () => chips[1]!.props.onPress());
+  expect(props.onOpenMaps).toHaveBeenCalledOnce();
+  await act(async () => chips[2]!.props.onPress());
+  expect(root.root.findByType('sheet').props.visible).toBe(true);
+});
+
+it('waits for the first free-form fix, then shows the recorded segments without bridging a pause', async () => {
+  const { recordedHikeDisplay } = await import('../../recorder/src');
+  const view = {
+    id: 'walk',
+    name: 'Walk',
+    state: 'recording' as const,
+    display: recordedHikeDisplay([]),
+  };
+  props = { ...props, coverage: 'hike', capture: { ...props.capture, state: 'recording', view } };
+  await mount();
+  expect(props.onCoverageShown).not.toHaveBeenCalled();
+  const points = [
+    [-74, 42],
+    [-74.001, 42],
+    [-74.002, 42],
+    [-74.003, 42],
+  ] as const;
+  async function update(count: number) {
+    const display = recordedHikeDisplay(
+      points.slice(0, count).map((coordinate, i) => ({
+        coordinate,
+        segment: i < 2 ? 1 : 2,
+        sequence: i + 1,
+        horizontalAccuracyM: 4,
+        recordedAt: new Date(i * 60000).toISOString(),
+      })),
+    );
+    props = { ...props, capture: { ...props.capture, view: { ...view, display } } };
+    await act(async () => {
+      adapter.setActiveTrack(display.coordinates, display.breaks);
+      root.update(createElement(OutdoorMap, props));
+    });
+  }
+  await update(1);
+  expect(mocks.jump).toHaveBeenLastCalledWith(
+    expect.objectContaining({ center: points[0], zoom: 16 }),
+  );
+  expect(props.onCoverageShown).toHaveBeenCalledOnce();
+  props.coverage = null;
+  await update(4);
+  expect(mocks.fit).not.toHaveBeenCalled();
+  const source = (id: string) =>
+    root.root.findAllByType('source').find((n) => n.props.id === id)!.props.data;
+  expect(source('recorded-track').features.map((f: any) => f.geometry.coordinates)).toEqual([
+    points.slice(0, 2),
+    points.slice(2),
+  ]);
+  expect(source('recorded-position').features[0].geometry.coordinates).toEqual(points[3]);
+  props.coverage = 'hike';
+  await act(async () => root.update(createElement(OutdoorMap, props)));
+  expect(mocks.fit).toHaveBeenCalledWith(
+    [-74.003, 42, -74, 42],
+    expect.objectContaining({ padding: expect.objectContaining({ top: 130, bottom: 126 }) }),
+  );
 });

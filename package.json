@@ -62,6 +62,7 @@
     "map:public:package": "pnpm exec tsc -b packages/shared && pnpm exec vite build --config tools/packages/public-state-parser.config.ts && node tools/packages/build-public-state-packages.mjs && node tools/reporting/report-public-state-packages.mjs",
     "map:private:deduplicate": "node tools/packages/deduplicate-private-state-packages.mjs --all",
     "map:storage:verify": "node tools/packages/package-storage-policy.mjs",
+    "map:public:export": "uv run --frozen --group loader python tools/packages/export_public_package_release.py",
     "map:public:restore": "node tools/packages/restore-public-package-artifacts.mjs",
     "map:private:verify": "node tools/packages/deduplicate-private-state-packages.mjs --verify && node tools/reporting/report-private-state-packages.mjs",
     "map:public:verify": "node tools/packages/verify-public-state-packages.mjs",

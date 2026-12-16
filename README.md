@@ -4,7 +4,7 @@ Open Outdoor is a planned open-source, offline-first iOS application for trail d
 
 The repository contains an iOS candidate with recording, retained acceptance evidence and a [native geographic map](docs/reference/BUNDLED_NATIVE_MAP.md). Stock builds include the world and US/Canada OpenStreetMap/Protomaps basemaps, with no preinstalled state catalog. New York and other public state packages are installed from Files or transferred through the laptop's automatically started Windows Wi-Fi hotspot using [Connect to laptop](docs/guides/CONNECT_TO_LAPTOP.md); installed maps render offline. Private imports remain separate, and explicit private builds can include rights-held overlays. Physical acceptance and independent release review remain pending.
 
-Full state packages are generated locally or restored from external artifact storage; Git holds their manifests and checksums. See [package maintenance](docs/guides/PACKAGE_MAINTENANCE.md) for API updates and restore commands.
+Future public state packages will ship under `public-packages/US/` in this repository. Git LFS stores the ZIP archives alongside versioned checksums and notices. See [package maintenance](docs/guides/PACKAGE_MAINTENANCE.md) for API updates and restore commands.
 
 ## Phase 0 developer bootstrap
 

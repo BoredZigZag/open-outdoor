@@ -30,3 +30,8 @@ packages/map/src/assets/new-york-hikes.json
 packages/map/src/assets/state-packages/
 packages/map/source-snapshots/
 config/us-state-forestry-agencies.json
+public-packages/US/
+
+# Preserve the standalone design prototypes with embedded artwork.
+docs/design/Open Outdoor.html
+docs/design/Second Pass/Open Outdoor.html

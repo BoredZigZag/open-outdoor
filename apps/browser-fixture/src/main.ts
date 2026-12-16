@@ -33,6 +33,24 @@ let section: AppSection = 'explore';
 let searchText = '';
 
 let searchKind = 'all';
+let markerDetail = 'automatic';
+const quickFilters = [
+  ['all', 'All'],
+  ['camp', 'Campsites'],
+  ['wild', 'Wild'],
+  ['water', 'Water'],
+] as const;
+const categories =
+  '<option value="all">All places</option><option value="camp">Campsites</option><option value="wild">Wild campsites</option><option value="trail">Trails</option><option value="poi">Places</option><option value="land">Land</option><option value="water">Water</option>';
+function quickControls() {
+  return `<div class="quick-row map-quick">
+  <button popovertarget="places-menu" aria-pressed="${searchKind !== 'all'}"><span>Places <span aria-hidden="true">▾</span></span></button>
+  <button data-settings-page="maps"><span>${icon('layers')} Layers</span></button>
+  <button popovertarget="detail-menu" aria-pressed="${markerDetail !== 'automatic'}"><span>Detail <span aria-hidden="true">▾</span></span></button>
+  </div>
+  <div popover id="places-menu"><label>Show on map<select id="map-kind">${categories}</select></label>${legend()}</div>
+  <div popover id="detail-menu"><label>Marker detail<select id="marker-detail"><option value="automatic">Automatic detail</option><option value="fewer">Fewer markers</option><option value="more">More markers</option></select></label></div>`;
+}
 
 let selectedState: FieldState = 'offline';
 
@@ -128,7 +146,17 @@ function mapPreview(): string {
    <path d="${path}" fill="none" stroke="var(--route)" stroke-width="3.5" stroke-dasharray="9 6"/>
    <circle cx="99" cy="282" r="19" fill="#639bff65"/><circle cx="99" cy="282" r="9" fill="var(--location)" stroke="var(--surface)" stroke-width="4"/>
    <text x="174" y="301" transform="rotate(-47 174 301)">Pine Lake</text></svg>
-   ${places.map((p) => `<button class="marker ${p.kind}" style="left:${p.x / 3.9}%;top:${p.y / 4.8}%" data-marker="${p.id}" aria-pressed="${selected.id === p.id}" aria-label="${escapeHtml(p.name)}">${icon(p.glyph)}${p.id === 'camp' || p.kind === 'land' || p.id === 'overlook' ? '<span aria-hidden="true">' + escapeHtml(p.name) + '</span>' : ''}</button>`).join('')}
+   ${places
+     .filter(
+       (p) =>
+         (searchKind === 'all' || p.kind === searchKind || p.kind === 'land') &&
+         (markerDetail !== 'fewer' || p.kind === 'land' || p.id === selected.id),
+     )
+     .map(
+       (p) =>
+         `<button class="marker ${p.kind}" style="left:${p.x / 3.9}%;top:${p.y / 4.8}%" data-marker="${p.id}" aria-pressed="${selected.id === p.id}" aria-label="${escapeHtml(p.name)}">${icon(p.glyph)}${markerDetail === 'more' || p.id === 'camp' || p.kind === 'land' || p.id === 'overlook' ? '<span aria-hidden="true">' + escapeHtml(p.name) + '</span>' : ''}</button>`,
+     )
+     .join('')}
    </div><figcaption>Illustrative map</figcaption></figure>`;
 }
 
@@ -195,14 +223,14 @@ function surface(): string {
       .join('')}</div>`;
   }
   if (section === 'explore')
-    return `<div class="explore-workspace"><div class="map-stage">${mapPreview()}<div class="map-toolbar"><button data-section="search">${icon('search')}Find a place</button><button class="icon-button" id="settings" aria-label="Settings">${icon('settings')}</button></div><details class="map-tools"><summary aria-label="Map tools">${icon('layers')}</summary>${legend()}</details></div>
+    return `<div class="explore-workspace"><div class="map-stage">${mapPreview()}<div class="map-actions"><div class="map-toolbar"><button data-section="search">${icon('search')}Find a place</button><button class="icon-button" id="settings" aria-label="Settings">${icon('settings')}</button></div>${quickControls()}</div></div>
   <div class="place-panel"><div class="title-row"><div><div class="eyebrow">${icon(selected.glyph)} ${selected.label}</div><h2>${escapeHtml(selected.name)}</h2></div>${bookmark(selected)}</div>
   <div class="access-preview"><span>${icon('info')} Access unknown</span>Public map</div>
   <p>Check access rules with the managing agency.</p>
   ${placeOpen ? `<button id="close-place">Close place</button><div id="selected-detail">${resultDetail(selected)}</div>` : `<button id="place-details" class="primary-action">${icon('map')}Details</button><div class="wide-only">${cover(selected)}${legend()}</div>`}
   </div></div>`;
   if (section === 'search')
-    return `<section class="search-card"><label class="sr-only" for="query">Place or trail name</label><div class="search-field">${icon('search')}<input type="search" id="query" value="${escapeHtml(searchText)}" autocomplete="off" placeholder="Find a place"></div><div class="category"><label for="kind">Categories</label><select id="kind"><option value="all">All places</option><option value="camp">Campsites</option><option value="trail">Trails</option><option value="poi">Places</option><option value="land">Land</option><option value="water">Water</option></select></div><p id="result-count" role="status" class="eyebrow"></p><ul id="results" class="results"></ul><div id="selected-detail" tabindex="-1"></div></section>`;
+    return `<section class="search-card"><label class="sr-only" for="query">Place or trail name</label><div class="search-field">${icon('search')}<input type="search" id="query" value="${escapeHtml(searchText)}" autocomplete="off" placeholder="Find a place"></div><div class="quick-row search-quick">${quickFilters.map(([value, label]) => `<button data-filter="${value}"><span>${label}</span></button>`).join('')}</div><div class="category"><label for="kind">Categories</label><select id="kind">${categories}</select></div><p id="result-count" role="status" class="eyebrow"></p><ul id="results" class="results"></ul><div id="selected-detail" tabindex="-1"></div></section>`;
   if (section === 'track')
     return `<section class="recording-card"><div class="print dawn"><button data-section="explore">${icon('map')}Map</button></div><div class="track-sheet"><div class="title-row"><span class="eyebrow">${icon('track')}Ready</span><span class="badge">${icon('signal')} GPS unknown</span></div><div class="timer">00:00:00</div><div class="recording-metrics">${['Distance', 'Ascent', 'Avg. speed'].map((key) => `<div><strong>—</strong>${key}</div>`).join('')}</div><div class="inventory-row">${icon('track')}<div><strong>Recording mode</strong><small>Balanced</small></div></div>${button('Start recording', 'id="start" class="primary-action"', 'play')}<p class="quiet-note">Recording requires the native app.</p></div></section>`;
   const savedPlaces = places.filter((p) => bookmarks.has(p.id));
@@ -251,6 +279,11 @@ function updateSearch(): void {
   searchText = root.querySelector<HTMLInputElement>('#query')?.value ?? '';
 
   searchKind = kind;
+  root
+    .querySelectorAll<HTMLButtonElement>('[data-filter]')
+    .forEach((button) =>
+      button.setAttribute('aria-pressed', String(button.dataset.filter === kind)),
+    );
 
   const filtered = places.filter(
     (place) => place.name.toLowerCase().includes(query) && (kind === 'all' || place.kind === kind),
@@ -366,6 +399,30 @@ function render(): void {
   root.querySelector('#query')?.addEventListener('input', updateSearch);
 
   root.querySelector('#kind')?.addEventListener('change', updateSearch);
+  root.querySelectorAll<HTMLButtonElement>('[data-filter]').forEach((button) =>
+    button.addEventListener('click', () => {
+      root.querySelector<HTMLSelectElement>('#kind')!.value = button.dataset.filter!;
+      updateSearch();
+    }),
+  );
+  for (const [id, value] of [
+    ['map-kind', searchKind],
+    ['marker-detail', markerDetail],
+  ] as const) {
+    const select = root.querySelector<HTMLSelectElement>('#' + id);
+    if (!select) continue;
+    select.value = value;
+    select.addEventListener('change', () => {
+      if (id === 'map-kind') searchKind = select.value;
+      else markerDetail = select.value;
+      render();
+      root
+        .querySelector<HTMLButtonElement>(
+          id === 'map-kind' ? '[popovertarget="places-menu"]' : '[popovertarget="detail-menu"]',
+        )
+        ?.focus();
+    });
+  }
 
   root.querySelectorAll('details').forEach((element) => {
     element.open =
@@ -387,6 +444,7 @@ function render(): void {
   });
   root.querySelectorAll<HTMLButtonElement>('[data-settings-page]').forEach((control) =>
     control.addEventListener('click', () => {
+      settingsOpen = true;
       settingsPage = control.dataset.settingsPage as typeof settingsPage;
       render();
       root.querySelector<HTMLElement>('#surface')?.focus();

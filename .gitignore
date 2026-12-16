@@ -28,8 +28,7 @@ __pycache__/
 .tmp-*
 /.scratch/
 
-# Full state datasets are generated locally or restored from external artifact storage.
-# Keep only manifests, checksums, notices and inventories in Git.
+# Only verified archives under public-packages/US are distributed. Ignore unpacked build outputs.
 /packages/map/src/assets/state-packages/US/*/outdoors.geojson
 /packages/map/src/assets/state-packages/US/*/index.json
 /packages/map/src/assets/state-packages/US/*/state.sqlite
