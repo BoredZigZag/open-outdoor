@@ -852,7 +852,12 @@ function AppContent({
               </View>
             )}
             ListFooterComponent={
-              <Text style={{ color: palette.muted, fontSize: 14 }}>Saved on this device</Text>
+              <View style={{ gap: 4 }}>
+                <Text style={{ color: palette.muted, fontSize: 14 }}>Saved on this device</Text>
+                <Text style={{ color: palette.muted, fontSize: 12 }}>
+                  Protomaps © OpenStreetMap contributors
+                </Text>
+              </View>
             }
           />
         ) : settingsOpen || section === 'track' || section === 'saved' ? (

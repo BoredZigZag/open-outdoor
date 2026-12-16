@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { act, create } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { OutdoorMapAdapter, parseMapDataset, type OutdoorFeatureSummary } from '../src';
+import { recordedHikeDisplay } from '../../recorder/src';
 import { palettes } from '@open-outdoor/shared';
 
 const mocks = vi.hoisted(() => ({
@@ -762,7 +763,6 @@ it('provides the approved three quick controls on Explore', async () => {
 });
 
 it('waits for the first free-form fix, then shows the recorded segments without bridging a pause', async () => {
-  const { recordedHikeDisplay } = await import('../../recorder/src');
   const view = {
     id: 'walk',
     name: 'Walk',

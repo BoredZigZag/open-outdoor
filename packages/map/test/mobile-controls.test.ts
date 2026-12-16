@@ -6,6 +6,25 @@ import { ProductChoices } from '../../../apps/mobile/ProductComponents';
 import { HikeDetails } from '../../../apps/mobile/HikeDetails';
 import { PlaceNote } from '../../../apps/mobile/PlaceNote';
 
+import { savedHikeFrame, savedHikeStyle } from '../../../apps/mobile/savedHikeMap';
+import { palettes } from '@open-outdoor/shared';
+
+const snapshot = vi.hoisted(() => vi.fn());
+vi.mock('../src/assets/world-overview-z6.pmtiles', () => ({ default: 1 }));
+vi.mock('../src/assets/us-canada-territories-z7-z9.pmtiles', () => ({ default: 2 }));
+vi.mock('../../../apps/mobile/node_modules/expo-asset/build/index.js', () => ({
+  useAssets: () => [
+    [{ localUri: 'file:///world.pmtiles' }, { localUri: 'file:///regional.pmtiles' }],
+    undefined,
+  ],
+}));
+vi.mock(
+  '../../../apps/mobile/node_modules/@maplibre/maplibre-react-native/lib/module/index.js',
+  () => ({
+    StaticMapImageManager: { createImage: snapshot },
+  }),
+);
+
 const showOptions = vi.hoisted(() => vi.fn());
 vi.mock('../../../apps/mobile/node_modules/react-native', () => ({
   View: 'view',
@@ -129,4 +148,63 @@ it('draws separate strokes on each side of a pause even when sampling a long thu
   expect(strokes.length).toBeGreaterThan(1);
   expect(strokes[0]!.props.style.left).toBeCloseTo(22);
   expect(strokes.every((node) => node.props.style.width < 10)).toBe(true);
+});
+
+it('fits the route and metric grid to the same north-up camera, including single fixes', () => {
+  const frame = savedHikeFrame([-74, 42, -73.99, 42.005], 320, 166)!;
+  expect(frame.regionalDetail).toBe(true);
+  const [x, y] = frame.project(frame.center);
+  expect(x).toBeCloseTo(160);
+  expect(y).toBeCloseTo(83);
+  const nw = frame.project([-74, 42.005]);
+  expect(nw[0]).toBeGreaterThanOrEqual(34.99);
+  expect(nw[1]).toBeGreaterThanOrEqual(19.99);
+  const single = savedHikeFrame([0, 0, 0, 0], 320, 134)!;
+  expect(single.regionalDetail).toBe(false);
+  expect(single.project([0, 0])).toEqual([160, 67]);
+  expect(single.zoom).toBe(14);
+  expect(single.label).toBe('200 m');
+  expect((single.grid * 40075016.686) / (512 * 2 ** single.zoom)).toBeCloseTo(200);
+  expect(savedHikeFrame([0, 89, 1, 89], 320, 134)).toBeNull();
+  expect(() => savedHikeStyle('https://example.invalid', false, palettes.light)).toThrow();
+});
+
+it('snapshots only local geography in memory and keeps paused tracks visible if the map fails', async () => {
+  const display = {
+    bounds: [-74, 42, -73.99, 42.005],
+    coordinates: [
+      [-74, 42],
+      [-73.999, 42.001],
+      [-73.995, 42.004],
+      [-73.99, 42.005],
+    ],
+    breaks: [2],
+  };
+  snapshot
+    .mockResolvedValueOnce('data:image/png;base64,example')
+    .mockRejectedValueOnce(Error('Missing archive'));
+  await act(async () => {
+    tree = create(
+      createElement(RecordedPathPreview, {
+        showMap: true,
+        embedded: true,
+        display: display as never,
+      }),
+    );
+  });
+  const layout = async (width: number) =>
+    act(async () =>
+      tree.root.findAllByType('view')[0]!.props.onLayout({ nativeEvent: { layout: { width } } }),
+    );
+  await layout(320);
+  expect(snapshot).toHaveBeenCalledTimes(1);
+  const options = snapshot.mock.calls[0]![0];
+  expect(options.output).toBe('base64');
+  expect(options.mapStyle.sources.terrain.url).toBe('pmtiles://file:///regional.pmtiles');
+  expect(JSON.stringify(options.mapStyle)).not.toContain('-73.999');
+  expect(tree.root.findByType('image').props.source.uri).toContain('data:image/png');
+  await layout(350);
+  expect(tree.root.findAllByType('image')).toHaveLength(0);
+  const strokes = tree.root.findAllByType('view').filter((node) => node.props.style.transform);
+  expect(strokes.map((node) => node.props.style.height)).toEqual([8, 8, 4, 4]);
 });

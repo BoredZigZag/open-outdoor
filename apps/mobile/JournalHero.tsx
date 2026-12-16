@@ -48,7 +48,7 @@ export function JournalHero({
           opacity: pressed || disabled ? 0.7 : 1,
         })}
       >
-        <RecordedPathPreview display={display} height={newest ? 148 : 108} embedded />
+        <RecordedPathPreview display={display} height={newest ? 166 : 134} embedded showMap />
         <View style={{ padding: 8, gap: 6 }}>
           <Text style={{ color: p.muted, fontSize: 14 }}>{date}</Text>
           <Text style={{ fontFamily: 'Georgia', fontSize: newest ? 26 : 22 }}>{name}</Text>
@@ -67,7 +67,7 @@ export function JournalHero({
       </Pressable>
       {newest && hasPath ? (
         <ProductDisclosure title="Path preview" icon="track">
-          <RecordedPathPreview display={display} height={280} />
+          <RecordedPathPreview display={display} height={280} showMap />
         </ProductDisclosure>
       ) : null}
     </View>
