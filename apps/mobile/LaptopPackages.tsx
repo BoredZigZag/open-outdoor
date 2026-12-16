@@ -77,44 +77,12 @@ export function LaptopPackages({
               <Text>Keep the app open.</Text>
             </View>
           )}
-          {service.trustedLaptopSigners.length > 0 && (
-            <>
-              <ProductButton
-                label="Trusted laptops"
-                hint="Review or revoke saved update keys, including offline"
-                selected={trustOpen}
-                onPress={() => setTrustOpen(!trustOpen)}
-              />
-              {trustOpen && (
-                <>
-                  <Text>
-                    You can stop trusting a laptop even while offline. Installed maps stay
-                    available.
-                  </Text>
-                  {service.trustedLaptopSigners.map((saved) => (
-                    <View key={saved} style={{ gap: 6 }}>
-                      <Text selectable>{saved}</Text>
-                      <ProductButton
-                        label={`Remove update trust ${saved.slice(0, 12)}`}
-                        hint="Revoke this saved laptop key without a network connection; keep maps and replay protection"
-                        disabled={service.busy}
-                        onPress={() => {
-                          void service.revokeSavedLaptopSigner(saved);
-                        }}
-                      />
-                    </View>
-                  ))}
-                </>
-              )}
-            </>
+          {!service.laptopCatalog && (
+            <Text>
+              Start the server on your laptop, then join its Wi-Fi hotspot in phone Settings. Scan
+              the pairing QR on the laptop, or enter its address and code.
+            </Text>
           )}
-          <Text accessibilityRole="header" style={{ fontFamily: 'Georgia', fontSize: 23 }}>
-            Connect to laptop
-          </Text>
-          <Text>
-            Start the server on your laptop, then join its Wi-Fi hotspot in phone Settings. Scan the
-            pairing QR on the laptop, or enter its address and code.
-          </Text>
           {!service.laptopAvailable ? (
             <Text>Install an app build with laptop connections to enable this feature.</Text>
           ) : (
@@ -123,7 +91,30 @@ export function LaptopPackages({
                 <>
                   {pairing.available && (
                     <>
-                      <Text accessibilityLiveRegion="polite">{pairing.status}</Text>
+                      <View
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 8,
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <Text
+                          style={{ flexGrow: 1, flexBasis: 125 }}
+                          accessibilityLiveRegion="polite"
+                        >
+                          {pairing.status}
+                        </Text>{' '}
+                        <ProductButton
+                          label="Search again"
+                          hint="Search the laptop hotspot for five seconds"
+                          disabled={service.busy || pairing.discovering || pairing.scanning}
+                          busy={pairing.discovering}
+                          onPress={() => {
+                            void pairing.discover();
+                          }}
+                        />
+                      </View>
                       {pairing.laptops.map((laptop) => (
                         <View key={laptop.address} style={{ gap: 6 }}>
                           <Text>
@@ -141,15 +132,7 @@ export function LaptopPackages({
                         </View>
                       ))}
                       <ProductButton
-                        label="Search again"
-                        hint="Search the laptop hotspot for five seconds"
-                        disabled={service.busy || pairing.discovering || pairing.scanning}
-                        busy={pairing.discovering}
-                        onPress={() => {
-                          void pairing.discover();
-                        }}
-                      />
-                      <ProductButton
+                        primary
                         label="Scan QR code"
                         hint="Open the camera to scan the code on the laptop pairing page"
                         disabled={!service.ready || service.busy || pairing.scanning}
@@ -160,7 +143,7 @@ export function LaptopPackages({
                       <ProductButton
                         label="Enter address and code"
                         hint="Pair manually using the values on your laptop"
-                        selected={manualOpen}
+                        expanded={manualOpen}
                         onPress={() => setManualOpen(!manualOpen)}
                       />
                     </>
@@ -253,16 +236,31 @@ export function LaptopPackages({
                   <Text>Connected to {address.trim()}</Text>
                   {service.laptopCatalog.signerFingerprint && (
                     <>
-                      <Text>
-                        {service.laptopCatalog.signerTrusted
-                          ? 'This laptop is trusted for signed state updates.'
-                          : 'Newer state packages require your approval of this laptop.'}
-                      </Text>
-                      <Text selectable>
-                        Signing fingerprint: {service.laptopCatalog.signerFingerprint}
-                      </Text>
-                      {!service.laptopCatalog.signerTrusted &&
-                        (service.laptopCatalog.canTrustSigner ? (
+                      <ProductButton
+                        primary
+                        label="Check for updates"
+                        hint="Refresh signed packages available from this connected laptop"
+                        disabled={service.busy}
+                        onPress={() => {
+                          void service.refreshLaptopPackages();
+                        }}
+                      />
+                      {!!service.laptopCatalog.blockedCount && (
+                        <Text>
+                          {service.laptopCatalog.blockedCount} older or conflicting packages were
+                          blocked.
+                        </Text>
+                      )}
+                    </>
+                  )}
+                  {service.laptopCatalog.signerFingerprint &&
+                    !service.laptopCatalog.signerTrusted && (
+                      <>
+                        <Text>Newer state packages require your approval of this laptop.</Text>
+                        <Text selectable>
+                          Signing fingerprint: {service.laptopCatalog.signerFingerprint}
+                        </Text>
+                        {service.laptopCatalog.canTrustSigner ? (
                           <>
                             <Text>
                               Approve only the laptop whose pairing page you scanned or compared.
@@ -283,42 +281,9 @@ export function LaptopPackages({
                             To approve updates, disconnect and scan the laptop's QR code or enter
                             the signing fingerprint from its pairing page.
                           </Text>
-                        ))}
-                      {service.laptopCatalog.signerTrusted && (
-                        <ProductButton
-                          label="Revoke trust"
-                          hint="Block future updates signed by this laptop; keep installed maps and rollback protection"
-                          disabled={service.busy}
-                          onPress={() => {
-                            void service.revokeLaptopUpdates();
-                          }}
-                        />
-                      )}
-                      <ProductButton
-                        label="Check for updates"
-                        hint="Refresh signed packages available from this connected laptop"
-                        disabled={service.busy}
-                        onPress={() => {
-                          void service.refreshLaptopPackages();
-                        }}
-                      />
-                      {!!service.laptopCatalog.blockedCount && (
-                        <Text>
-                          {service.laptopCatalog.blockedCount} older or conflicting packages were
-                          blocked.
-                        </Text>
-                      )}
-                    </>
-                  )}
-                  <ProductButton
-                    label="Disconnect"
-                    hint="Forget the connection and pairing code; keep installed states"
-                    disabled={service.busy}
-                    onPress={() => {
-                      void service.disconnectLaptop();
-                      setCode('');
-                    }}
-                  />
+                        )}
+                      </>
+                    )}
                   {service.laptopCatalog.packages.map((entry) => {
                     const current = service.packages.find((item) => item.state === entry.state);
                     const installed = service.packages.some(
@@ -372,6 +337,71 @@ export function LaptopPackages({
                       </View>
                     );
                   })}
+                  <Text
+                    accessibilityRole="header"
+                    style={{ fontFamily: 'Georgia', fontSize: 23, marginTop: 16 }}
+                  >
+                    Connection
+                  </Text>
+                  {service.laptopCatalog.signerTrusted && (
+                    <>
+                      <Text>This laptop is trusted for signed state updates.</Text>
+                      <Text selectable>
+                        Signing fingerprint: {service.laptopCatalog.signerFingerprint}
+                      </Text>
+                    </>
+                  )}
+                  <ProductButton
+                    label="Disconnect"
+                    hint="Forget the connection and pairing code; keep installed states"
+                    disabled={service.busy}
+                    onPress={() => {
+                      void service.disconnectLaptop();
+                      setCode('');
+                    }}
+                  />
+
+                  {service.laptopCatalog.signerTrusted && (
+                    <ProductButton
+                      label="Revoke trust"
+                      hint="Block future updates signed by this laptop; keep installed maps and rollback protection"
+                      disabled={service.busy}
+                      onPress={() => {
+                        void service.revokeLaptopUpdates();
+                      }}
+                    />
+                  )}
+                </>
+              )}
+            </>
+          )}
+          {service.trustedLaptopSigners.length > 0 && (
+            <>
+              <ProductButton
+                label="Trusted laptops"
+                hint="Review or revoke saved update keys, including offline"
+                expanded={trustOpen}
+                onPress={() => setTrustOpen(!trustOpen)}
+              />
+              {trustOpen && (
+                <>
+                  <Text>
+                    You can stop trusting a laptop even while offline. Installed maps stay
+                    available.
+                  </Text>
+                  {service.trustedLaptopSigners.map((saved) => (
+                    <View key={saved} style={{ gap: 6 }}>
+                      <Text selectable>{saved}</Text>
+                      <ProductButton
+                        label={`Remove update trust ${saved.slice(0, 12)}`}
+                        hint="Revoke this saved laptop key without a network connection; keep maps and replay protection"
+                        disabled={service.busy}
+                        onPress={() => {
+                          void service.revokeSavedLaptopSigner(saved);
+                        }}
+                      />
+                    </View>
+                  ))}
                 </>
               )}
             </>

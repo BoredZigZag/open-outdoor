@@ -7,6 +7,7 @@ import { palettes } from '@open-outdoor/shared';
 const mocks = vi.hoisted(() => ({
   query: vi.fn(),
   jump: vi.fn(),
+  zoom: vi.fn(),
   fit: vi.fn(),
   expansion: vi.fn(),
   routeColor: '#ef7826',
@@ -104,6 +105,7 @@ vi.mock('../../../apps/mobile/node_modules/react-native', () => ({
 vi.mock('../../../apps/mobile/accessibility', () => ({ ProductText: 'text' }));
 vi.mock('../../../apps/mobile/ProductComponents', () => ({
   ProductButton: 'button',
+  ProductChoices: 'choices',
   ProductCard: 'card',
   ProductDisclosure: 'disclosure',
   ProductRow: 'row',
@@ -183,7 +185,8 @@ async function mount() {
     root = create(createElement(OutdoorMap, props), {
       createNodeMock: (element) => {
         if (element.type === 'native-map') return { queryRenderedFeatures: mocks.query };
-        if (element.type === 'camera') return { jumpTo: mocks.jump, fitBounds: mocks.fit };
+        if (element.type === 'camera')
+          return { jumpTo: mocks.jump, zoomTo: mocks.zoom, fitBounds: mocks.fit };
         if (element.type === 'source') return { getClusterExpansionZoom: mocks.expansion };
         return null;
       },
@@ -426,7 +429,7 @@ it('recreates the native surface after tab changes while retaining camera and se
   expect(adapter.getSnapshot().selectedFeatureId).toBe(point.id);
 });
 
-it('uses one sheet for tools, legend, details and notes, and clears it when leaving Explore', async () => {
+it('uses one sheet for categories, legend, details and notes, and clears it when leaving Explore', async () => {
   await mount();
   const sheet = () => root.root.findByType('sheet');
   await act(async () =>
@@ -435,7 +438,9 @@ it('uses one sheet for tools, legend, details and notes, and clears it when leav
       .find((node) => node.props.accessibilityLabel === 'Places')!
       .props.onPress(),
   );
-  expect(sheet().props.title).toBe('Map tools');
+  expect(sheet().props.title).toBe('Categories');
+  expect(sheet().findByType('choices').props.options).toHaveLength(33);
+  await act(async () => sheet().props.onClose());
   await act(async () =>
     root.root
       .findAllByType('button')
@@ -454,10 +459,15 @@ it('uses one sheet for tools, legend, details and notes, and clears it when leav
       .props.onPress(),
   );
   expect(sheet().props.title).toBe(point.properties.name);
+  expect(
+    sheet()
+      .findAllByType('row')
+      .some((node) => node.props.title === 'My note'),
+  ).toBe(false);
   await act(async () =>
     root.root
-      .findAllByType('row')
-      .find((node) => node.props.title === 'My note')!
+      .findAllByType('button')
+      .find((node) => node.props.label === 'My note')!
       .props.onPress(),
   );
   expect(sheet().props.title).toBe('Place note');
@@ -572,30 +582,36 @@ it('ignores a pending map hit after switching to Search', async () => {
   expect(adapter.getSnapshot().selectedFeatureId).toBeNull();
 });
 
-it('retains consecutive zoom controls used while Search has no native camera', async () => {
+it('opens categories directly from the Search field and applies a filter without moving the camera', async () => {
   props.section = 'search';
   await mount();
   await act(async () =>
     root.root
-      .findAllByType('button')
-      .find((node) => node.props.hint === 'Choose categories for results and map')!
+      .findAllByType('icon-button')
+      .find((node) => node.props.label === 'Filters')!
       .props.onPress(),
   );
+  const sheet = root.root.findByType('sheet');
+  expect(sheet.props.title).toBe('Categories');
+  expect(sheet.findAllByType('button')).toHaveLength(0);
+  await act(async () => sheet.findByType('choices').props.onChange('water'));
+  expect(props.onPlaceFilterChange).toHaveBeenCalledWith('water');
+  expect(sheet.props.visible).toBe(false);
+  expect(mocks.jump).not.toHaveBeenCalled();
+});
+
+it('keeps consecutive zoom controls on Explore', async () => {
+  await mount();
+  await act(async () => root.root.findByType('native-map').props.onDidFinishRenderingMapFully());
   const zoomIn = () =>
     root.root
-      .findAllByType('button')
-      .find((node) => node.props.label === 'Zoom in')!
+      .findAllByType('pressable')
+      .find((node) => node.props.accessibilityLabel === 'Zoom in')!
       .props.onPress();
+  const zoom = adapter.getSnapshot().camera.zoom;
   await act(async () => zoomIn());
   await act(async () => zoomIn());
-  expect(mocks.jump).not.toHaveBeenCalled();
-  props = { ...props, section: 'explore' };
-  await act(async () => root.update(createElement(OutdoorMap, props)));
-  await act(async () => root.root.findByType('native-map').props.onDidFinishRenderingMapFully());
-  expect(mocks.jump).toHaveBeenLastCalledWith({
-    center: [...adapter.getSnapshot().camera.center],
-    zoom: adapter.getSnapshot().camera.zoom + 2,
-  });
+  expect(mocks.zoom).toHaveBeenLastCalledWith(zoom + 2, { duration: 160 });
 });
 
 it('ignores a cluster expansion that finishes after leaving Explore', async () => {
@@ -732,6 +748,16 @@ it('provides the approved three quick controls on Explore', async () => {
   await act(async () => chips[1]!.props.onPress());
   expect(props.onOpenMaps).toHaveBeenCalledOnce();
   await act(async () => chips[2]!.props.onPress());
+  const sheet = root.root.findByType('sheet');
+  expect(sheet.props.title).toBe('Marker detail');
+  expect(sheet.findAllByType('button')).toHaveLength(0);
+  expect(
+    sheet.findByType('choices').props.options.map((option: { value: string }) => option.value),
+  ).toEqual(['automatic', 'fewer', 'more']);
+  await act(async () => sheet.findByType('choices').props.onChange('more'));
+  expect(sheet.props.visible).toBe(false);
+  await act(async () => chips[2]!.props.onPress());
+  expect(sheet.findByType('choices').props.value).toBe('more');
   expect(root.root.findByType('sheet').props.visible).toBe(true);
 });
 

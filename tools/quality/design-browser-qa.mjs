@@ -148,6 +148,15 @@ try {
   assert(await page.locator('.skip').evaluate((element) => element === document.activeElement));
   await page.keyboard.press('Enter');
   assert(await page.locator('#surface').evaluate((element) => element === document.activeElement));
+  await page.locator('[popovertarget="detail-menu"]').click();
+  assert.equal(await page.locator('#detail-menu input[type=radio]').count(), 3);
+  await page.getByLabel('More markers').click();
+  assert.equal(
+    await page.locator('[popovertarget="detail-menu"]').getAttribute('aria-pressed'),
+    'true',
+  );
+  await page.locator('[popovertarget="detail-menu"]').click();
+  await page.getByLabel('Automatic detail').click();
   await page.locator('nav').getByRole('button', { name: 'Search', exact: true }).click();
   await page.getByRole('button', { name: 'Campsites', exact: true }).click();
   assert.equal(await page.locator('#kind').inputValue(), 'camp');

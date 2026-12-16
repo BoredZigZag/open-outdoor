@@ -49,7 +49,16 @@ function quickControls() {
   <button popovertarget="detail-menu" aria-pressed="${markerDetail !== 'automatic'}"><span>Detail <span aria-hidden="true">▾</span></span></button>
   </div>
   <div popover id="places-menu"><label>Show on map<select id="map-kind">${categories}</select></label>${legend()}</div>
-  <div popover id="detail-menu"><label>Marker detail<select id="marker-detail"><option value="automatic">Automatic detail</option><option value="fewer">Fewer markers</option><option value="more">More markers</option></select></label></div>`;
+  <div popover id="detail-menu" role="radiogroup" aria-label="Marker detail">${[
+    ['automatic', 'Automatic detail'],
+    ['fewer', 'Fewer markers'],
+    ['more', 'More markers'],
+  ]
+    .map(
+      ([value, label]) =>
+        `<label><input type="radio" name="marker-detail" value="${value}" ${value === markerDetail ? 'checked' : ''}>${label}</label>`,
+    )
+    .join('')}</div>`;
 }
 
 let selectedState: FieldState = 'offline';
@@ -230,7 +239,7 @@ function surface(): string {
   ${placeOpen ? `<button id="close-place">Close place</button><div id="selected-detail">${resultDetail(selected)}</div>` : `<button id="place-details" class="primary-action">${icon('map')}Details</button><div class="wide-only">${cover(selected)}${legend()}</div>`}
   </div></div>`;
   if (section === 'search')
-    return `<section class="search-card"><label class="sr-only" for="query">Place or trail name</label><div class="search-field">${icon('search')}<input type="search" id="query" value="${escapeHtml(searchText)}" autocomplete="off" placeholder="Find a place"></div><div class="quick-row search-quick">${quickFilters.map(([value, label]) => `<button data-filter="${value}"><span>${label}</span></button>`).join('')}</div><div class="category"><label for="kind">Categories</label><select id="kind">${categories}</select></div><p id="result-count" role="status" class="eyebrow"></p><ul id="results" class="results"></ul><div id="selected-detail" tabindex="-1"></div></section>`;
+    return `<section class="search-card"><label class="sr-only" for="query">Place or trail name</label><div class="search-field">${icon('search')}<input type="search" id="query" value="${escapeHtml(searchText)}" autocomplete="off" placeholder="Find a place"><div class="filters">${icon('filter')}<select aria-label="Categories" id="kind">${categories}</select></div></div><div class="quick-row search-quick">${quickFilters.map(([value, label]) => `<button data-filter="${value}"><span>${label}</span></button>`).join('')}</div><p id="result-count" role="status" class="eyebrow"></p><ul id="results" class="results"></ul><div id="selected-detail" tabindex="-1"></div></section>`;
   if (section === 'track')
     return `<section class="recording-card"><div class="print dawn"><button data-section="explore">${icon('map')}Map</button></div><div class="track-sheet"><div class="title-row"><span class="eyebrow">${icon('track')}Ready</span><span class="badge">${icon('signal')} GPS unknown</span></div><div class="timer">00:00:00</div><div class="recording-metrics">${['Distance', 'Ascent', 'Avg. speed'].map((key) => `<div><strong>—</strong>${key}</div>`).join('')}</div><div class="inventory-row">${icon('track')}<div><strong>Recording mode</strong><small>Balanced</small></div></div>${button('Start recording', 'id="start" class="primary-action"', 'play')}<p class="quiet-note">Recording requires the native app.</p></div></section>`;
   const savedPlaces = places.filter((p) => bookmarks.has(p.id));
@@ -279,6 +288,7 @@ function updateSearch(): void {
   searchText = root.querySelector<HTMLInputElement>('#query')?.value ?? '';
 
   searchKind = kind;
+  root.querySelector('.filters')?.classList.toggle('active', kind !== 'all');
   root
     .querySelectorAll<HTMLButtonElement>('[data-filter]')
     .forEach((button) =>
@@ -293,7 +303,11 @@ function updateSearch(): void {
 
   if (!list) return;
 
-  root.querySelector('#result-count')!.textContent = `${filtered.length} results`;
+  const category = quickFilters.some(([value]) => value === kind)
+    ? ''
+    : root.querySelector<HTMLSelectElement>('#kind')?.selectedOptions[0]?.textContent;
+  root.querySelector('#result-count')!.textContent =
+    `${filtered.length} results${category ? ' · ' + category : ''}`;
 
   list.innerHTML = filtered.length ? filtered.map(row).join('') : `<li>${notice('empty')}</li>`;
 
@@ -405,25 +419,22 @@ function render(): void {
       updateSearch();
     }),
   );
-  for (const [id, value] of [
-    ['map-kind', searchKind],
-    ['marker-detail', markerDetail],
-  ] as const) {
-    const select = root.querySelector<HTMLSelectElement>('#' + id);
-    if (!select) continue;
-    select.value = value;
-    select.addEventListener('change', () => {
-      if (id === 'map-kind') searchKind = select.value;
-      else markerDetail = select.value;
+  const mapKind = root.querySelector<HTMLSelectElement>('#map-kind');
+  if (mapKind) {
+    mapKind.value = searchKind;
+    mapKind.addEventListener('change', () => {
+      searchKind = mapKind.value;
       render();
-      root
-        .querySelector<HTMLButtonElement>(
-          id === 'map-kind' ? '[popovertarget="places-menu"]' : '[popovertarget="detail-menu"]',
-        )
-        ?.focus();
+      root.querySelector<HTMLButtonElement>('[popovertarget="places-menu"]')?.focus();
     });
   }
-
+  root.querySelectorAll<HTMLInputElement>('input[name="marker-detail"]').forEach((input) =>
+    input.addEventListener('change', () => {
+      markerDetail = input.value;
+      render();
+      root.querySelector<HTMLButtonElement>('[popovertarget="detail-menu"]')?.focus();
+    }),
+  );
   root.querySelectorAll('details').forEach((element) => {
     element.open =
       element.classList.contains('design-tools') ||

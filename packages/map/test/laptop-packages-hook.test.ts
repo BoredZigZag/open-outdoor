@@ -276,6 +276,8 @@ it('automatically discovers on opening, fills a selected address, and ignores la
   await mount();
   expect(native.discoverLaptopPackages).not.toHaveBeenCalled();
   await openPanel();
+  expect(button('Scan QR code').props.primary).toBe(true);
+  expect(button('Enter address and code').props.expanded).toBe(false);
   expect(native.discoverLaptopPackages).toHaveBeenCalledTimes(1);
   await act(async () => discovery.resolve(JSON.stringify([{ name: 'Synthetic laptop', address }])));
   await act(async () => button('Use Synthetic laptop').props.onPress());
@@ -406,6 +408,14 @@ it('passes the independently scanned signing fingerprint and requires explicit t
   await act(async () => button('Trust updates').props.onPress());
   expect(native.approveLaptopUpdates).toHaveBeenCalledTimes(1);
   expect(button('Update Synthetic New York').props.disabled).toBe(false);
+  expect(button('Check for updates').props.primary).toBe(true);
+  const labels = tree!.root.findAllByType('button').map((node) => node.props.label);
+  expect(labels.indexOf('Check for updates')).toBeLessThan(
+    labels.indexOf('Update Synthetic New York'),
+  );
+  for (const action of ['Disconnect', 'Revoke trust'])
+    expect(labels.indexOf(action)).toBeGreaterThan(labels.indexOf('Update Synthetic New York'));
+
   expect(
     tree!.root
       .findAllByType('text')

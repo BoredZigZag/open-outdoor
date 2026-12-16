@@ -1,7 +1,7 @@
 import { TextInput, View } from 'react-native';
 import { ProductText as Text } from './accessibility';
 import { FieldArt } from './FieldArt';
-import { ProductButton, usePalette } from './ProductComponents';
+import { ProductButton, ProductIconButton, usePalette } from './ProductComponents';
 import type { PlaceJournalService } from './privatePersistence';
 import { usePlaceJournal, type JournalPlace } from './usePlaceJournal';
 
@@ -18,9 +18,18 @@ export function PlaceNote({
   return (
     <View style={{ gap: 14 }}>
       <FieldArt scene="forest" height={128} />
-      <Text accessibilityRole="header" style={{ fontFamily: 'Georgia', fontSize: 25 }}>
-        {place.name}
-      </Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <Text accessibilityRole="header" style={{ flex: 1, fontFamily: 'Georgia', fontSize: 25 }}>
+          {place.name}
+        </Text>{' '}
+        <ProductIconButton
+          icon="saved"
+          selected={!!journal.entry?.bookmarked}
+          label={journal.entry?.bookmarked ? 'Remove bookmark' : 'Bookmark place'}
+          disabled={!service || journal.busy}
+          onPress={journal.toggleBookmark}
+        />
+      </View>
       <Text style={{ color: p.muted, fontWeight: '600' }}>Private on this device</Text>
       <TextInput
         accessibilityLabel={`Private note for ${place.name}`}
@@ -67,14 +76,6 @@ export function PlaceNote({
           onPress={() => journal.save(false)}
         />
       </View>
-      <ProductButton
-        icon="saved"
-        selected={!!journal.entry?.bookmarked}
-        label={journal.entry?.bookmarked ? 'Remove bookmark' : 'Bookmark place'}
-        hint="Keep notes and check-ins when changing this bookmark"
-        disabled={!service || journal.busy}
-        onPress={journal.toggleBookmark}
-      />
       <Text accessibilityLiveRegion="polite">
         {service === null
           ? 'Private storage is not ready; map details remain available.'

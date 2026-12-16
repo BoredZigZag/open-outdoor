@@ -86,6 +86,7 @@ import {
   ProductDisclosure,
   ProductIcon,
   ProductIconButton,
+  ProductChoices,
   ProductRow,
   OriginBadge,
   usePalette,
@@ -162,167 +163,12 @@ const markerDensityOptions: readonly {
   { value: 'more', label: 'More markers' },
 ];
 
-function MapSelect<Value extends string>({
-  label,
-
-  value,
-
-  options,
-
-  expanded,
-
-  onToggle,
-
-  onChange,
-}: {
-  readonly label: string;
-
-  readonly value: Value;
-
-  readonly options: readonly {
-    readonly value: Value;
-
-    readonly label: string;
-
-    readonly icon?: string;
-
-    readonly color?: string;
-  }[];
-
-  readonly expanded: boolean;
-
-  readonly onToggle: () => void;
-
-  readonly onChange: (value: Value) => void;
-}) {
-  const palette = usePalette();
-
-  const selected = options.find((option) => option.value === value)!;
-
-  return (
-    <View style={{ flexGrow: 1, flexBasis: '100%', minWidth: 130 }}>
-      <Pressable
-        accessibilityLabel={label}
-
-        accessibilityHint={`Current selection: ${selected.label}. Opens the selection menu.`}
-
-        accessibilityRole="button"
-
-        accessibilityState={{ expanded }}
-
-        onPress={onToggle}
-
-        style={({ pressed }) => ({
-          minHeight: 56,
-
-          borderWidth: 1,
-
-          borderColor: expanded ? palette.accent : palette.border,
-
-          borderRadius: 12,
-
-          backgroundColor: pressed || expanded ? palette.selected : palette.surface,
-
-          paddingHorizontal: 14,
-
-          paddingVertical: 8,
-
-          justifyContent: 'center',
-        })}
-      >
-        <Text style={{ color: palette.muted, fontSize: 13, fontWeight: '700' }}>{label}</Text>
-
-        <Text style={{ color: palette.text, fontSize: 16, fontWeight: '700' }}>
-          {selected.icon ? `${selected.icon} ` : ''}
-          {selected.label} {expanded ? '⌃' : '⌄'}
-        </Text>
-      </Pressable>
-
-      {expanded ? (
-        <View
-          accessibilityLabel={`${label} choices`}
-
-          style={{
-            marginTop: 8,
-
-            borderWidth: 2,
-
-            borderColor: palette.border,
-
-            borderRadius: 12,
-
-            backgroundColor: palette.surface,
-
-            overflow: 'hidden',
-          }}
-        >
-          <ScrollView style={{ maxHeight: 360 }} nestedScrollEnabled>
-            {options.map((option) => (
-              <Pressable
-                key={option.value}
-
-                accessibilityRole="button"
-
-                accessibilityState={{ selected: option.value === value }}
-
-                onPress={() => onChange(option.value)}
-
-                style={({ pressed }) => ({
-                  minHeight: 52,
-
-                  paddingHorizontal: 14,
-
-                  flexDirection: 'row',
-
-                  alignItems: 'center',
-
-                  gap: 10,
-
-                  backgroundColor:
-                    pressed || option.value === value ? palette.selected : palette.surface,
-
-                  borderBottomWidth: option === options.at(-1) ? 0 : 1,
-
-                  borderBottomColor: palette.border,
-                })}
-              >
-                {option.icon && option.color ? (
-                  <View
-                    accessibilityElementsHidden
-
-                    style={{
-                      width: 28,
-
-                      height: 28,
-
-                      borderRadius: 14,
-
-                      backgroundColor: option.color,
-
-                      alignItems: 'center',
-
-                      justifyContent: 'center',
-                    }}
-                  >
-                    <Text style={{ color: '#ffffff', fontSize: 13, fontWeight: '800' }}>
-                      {option.icon}
-                    </Text>
-                  </View>
-                ) : null}
-
-                <Text style={{ color: palette.text, fontSize: 16, fontWeight: '600', flex: 1 }}>
-                  {option.label}
-
-                  {option.value === value ? ' · Selected' : ''}
-                </Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-        </View>
-      ) : null}
-    </View>
-  );
-}
+const quickFilters = [
+  ['all', 'All'],
+  ['campsite', 'Campsites'],
+  ['wild_campsite', 'Wild'],
+  ['water', 'Water'],
+] as const;
 
 function MapZoomButton({
   label,
@@ -560,7 +406,9 @@ export function OutdoorMap({
 
   const palette = usePalette();
 
-  const [sheet, setSheet] = useState<'detail' | 'note' | 'tools' | 'legend' | null>(null);
+  const [sheet, setSheet] = useState<'detail' | 'note' | 'places' | 'density' | 'legend' | null>(
+    null,
+  );
   const pendingFinish = useRef(false);
   const legendOpen = sheet === 'legend';
   const [toolbarHeight, setToolbarHeight] = useState(112);
@@ -709,8 +557,6 @@ export function OutdoorMap({
   }, [imports.datasets]);
 
   const [markerDensity, setMarkerDensity] = useState<OutdoorMarkerDensity>('automatic');
-
-  const [openMenu, setOpenMenu] = useState<'places' | 'density' | null>(null);
 
   const [assets, assetError] = useAssets([
     outdoorDataAsset,
@@ -1230,37 +1076,44 @@ export function OutdoorMap({
             gap: 16,
           }}
         >
-          <TextInput
-            accessibilityLabel="Search lands, trails, campsites and imported features"
-            placeholder="Find a place"
-            placeholderTextColor={palette.muted}
-            value={query}
-            onChangeText={onQueryChange}
+          <View
             style={{
-              color: palette.text,
+              flexDirection: 'row',
+              alignItems: 'center',
               backgroundColor: palette.surface,
-              minHeight: 52,
-              padding: 14,
               borderWidth: 1,
               borderColor: palette.border,
-              borderRadius: 26,
-              fontSize: 17,
+              borderRadius: 28,
             }}
-          />
+          >
+            <TextInput
+              accessibilityLabel="Search lands, trails, campsites and imported features"
+              placeholder="Find a place"
+              placeholderTextColor={palette.muted}
+              value={query}
+              onChangeText={onQueryChange}
+              style={{
+                color: palette.text,
+                flex: 1,
+                minHeight: 52,
+                paddingHorizontal: 14,
+                fontSize: 17,
+              }}
+            />
+            <ProductIconButton
+              icon="filter"
+              label="Filters"
+              selected={placeFilter !== 'all'}
+              onPress={() => setSheet('places')}
+            />
+          </View>
           <ScrollView
             horizontal
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={{ gap: 4 }}
             style={{ flexGrow: 0, marginVertical: -8 }}
           >
-            {(
-              [
-                ['all', 'All'],
-                ['campsite', 'Campsites'],
-                ['wild_campsite', 'Wild'],
-                ['water', 'Water'],
-              ] as const
-            ).map(([value, label]) => (
+            {quickFilters.map(([value, label]) => (
               <MapChip
                 key={value}
                 label={label}
@@ -1273,14 +1126,11 @@ export function OutdoorMap({
               />
             ))}
           </ScrollView>
-          <ProductButton
-            icon="filter"
-            label={
-              placeFilterOptions.find((item) => item.value === placeFilter)?.label ?? 'All places'
-            }
-            hint="Choose categories for results and map"
-            onPress={() => setSheet('tools')}
-          />
+          {!quickFilters.some(([value]) => value === placeFilter) ? (
+            <Text style={{ color: palette.muted }}>
+              {placeFilterOptions.find((option) => option.value === placeFilter)?.label}
+            </Text>
+          ) : null}
           {noCatalogs ? (
             <View style={{ paddingVertical: 24, gap: 16 }}>
               <Text>Add a map to search places.</Text>
@@ -1799,8 +1649,7 @@ export function OutdoorMap({
                 selected={placeFilter !== 'all'}
                 hint="Choose which places appear on the map"
                 onPress={() => {
-                  setOpenMenu('places');
-                  setSheet('tools');
+                  setSheet('places');
                 }}
               />
               <MapChip
@@ -1815,8 +1664,7 @@ export function OutdoorMap({
                 selected={markerDensity !== 'automatic'}
                 hint="Change marker density"
                 onPress={() => {
-                  setOpenMenu('density');
-                  setSheet('tools');
+                  setSheet('density');
                 }}
               />
             </ScrollView>
@@ -1984,11 +1832,13 @@ export function OutdoorMap({
         title={
           sheet === 'note'
             ? 'Place note'
-            : sheet === 'tools'
-              ? 'Map tools'
-              : sheet === 'legend'
-                ? 'Legend'
-                : (selected?.properties.name ?? captured?.name ?? 'Hike')
+            : sheet === 'places'
+              ? 'Categories'
+              : sheet === 'density'
+                ? 'Marker detail'
+                : sheet === 'legend'
+                  ? 'Legend'
+                  : (selected?.properties.name ?? captured?.name ?? 'Hike')
         }
         visible={visible && sheet !== null}
         onClose={() => setSheet(null)}
@@ -2224,14 +2074,6 @@ export function OutdoorMap({
                 <Text>No community check-ins available.</Text>
               )}
             </ProductDisclosure>
-            <ProductRow
-              title="My note"
-              subtitle="Private on this device"
-              icon="saved"
-              onPress={() => {
-                setSheet('note');
-              }}
-            />
             <ProductButton
               label="Close place"
 
@@ -2318,6 +2160,17 @@ export function OutdoorMap({
                   </Text>
                 ) : null}
 
+                {last ? (
+                  <ProductButton
+                    icon="location"
+                    label="Last recorded position"
+                    hint="Show the latest durable point without starting sensors"
+                    onPress={() => {
+                      moveCameraTo([last[0], last[1], last[0], last[1]]);
+                      setSheet(null);
+                    }}
+                  />
+                ) : null}
                 {graphic === 'recorded' ? (
                   captured.display.route ? (
                     <HikeDetails
@@ -2353,121 +2206,25 @@ export function OutdoorMap({
             service={placeJournal}
           />
         ) : null}
-        {sheet === 'tools' ? (
-          <>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-              <ProductButton
-                label="Zoom in"
-                hint="Increase map detail"
-                disabled={zoom >= 18}
-                onPress={() => changeZoom('in')}
-              />
-              <ProductButton
-                label="Zoom out"
-                hint="See a wider area"
-                disabled={zoom <= 3}
-                onPress={() => changeZoom('out')}
-              />
-              <ProductButton
-                label="My location"
-                hint="Center the map on your live GPS position"
-                selected={followUser}
-                onPress={() => {
-                  setFollowUser(!followUser);
-                  setSheet(null);
-                }}
-              />
-            </View>
-            <View
-              style={{
-                flexDirection: 'row',
-
-                flexWrap: 'wrap',
-
-                gap: 10,
-
-                marginTop: 0,
-
-                marginBottom: 4,
-
-                zIndex: 30,
-              }}
-            >
-              <MapSelect
-                label="Show on map"
-
-                value={placeFilter}
-
-                options={placeFilterOptions}
-
-                expanded={openMenu === 'places'}
-
-                onToggle={() => setOpenMenu(openMenu === 'places' ? null : 'places')}
-
-                onChange={(value) => {
-                  setPlaceFilter(value);
-
-                  setSelected(null);
-
-                  setOpenMenu(null);
-                }}
-              />
-
-              <MapSelect
-                label="Marker detail"
-
-                value={markerDensity}
-
-                options={markerDensityOptions}
-
-                expanded={openMenu === 'density'}
-
-                onToggle={() => setOpenMenu(openMenu === 'density' ? null : 'density')}
-
-                onChange={(value) => {
-                  setMarkerDensity(value);
-
-                  setOpenMenu(null);
-                }}
-              />
-            </View>
-
-            <ProductButton
-              icon="layers"
-              label="Layers"
-              hint="Manage installed maps"
-              onPress={() => {
-                setSheet(null);
-                onOpenMaps();
-              }}
-            />
-            <ProductButton
-              icon="info"
-              label="Legend"
-              hint="Read map symbols and camping status"
-              onPress={() => {
-                setSheet('legend');
-              }}
-            />
-            <ProductButton
-              icon="location"
-              label="Last recorded position"
-              hint="Show the latest durable point without starting sensors"
-              disabled={!last}
-              onPress={() => {
-                if (last) {
-                  moveCameraTo([last[0], last[1], last[0], last[1]]);
-                  setSheet(null);
-                }
-              }}
-            />
-            <ProductButton
-              label="Done"
-              hint="Return to the map with these settings"
-              primary
-              onPress={() => setSheet(null)}
-            />
-          </>
+        {sheet === 'places' ? (
+          <ProductChoices
+            value={placeFilter}
+            options={placeFilterOptions}
+            onChange={(value) => {
+              setPlaceFilter(value);
+              setSelected(null);
+            }}
+          />
+        ) : null}
+        {sheet === 'density' ? (
+          <ProductChoices
+            value={markerDensity}
+            options={markerDensityOptions}
+            onChange={(value) => {
+              setMarkerDensity(value);
+              setSheet(null);
+            }}
+          />
         ) : null}
         {legendOpen ? (
           <ProductCard title="Map legend">

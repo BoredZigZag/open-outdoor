@@ -1,7 +1,7 @@
 import { FieldArt } from './FieldArt';
 import { designTokens as tokens, palettes } from '@open-outdoor/shared';
 import { useState } from 'react';
-import { View } from 'react-native';
+import { ActionSheetIOS, View } from 'react-native';
 import { type NativeTrackingMode } from './nativeSpikes';
 import { ProductText as Text } from './accessibility';
 import {
@@ -30,13 +30,22 @@ export function recordingTime(seconds: number): string {
 }
 
 /** A route preview uses durable coordinates, with no basemap or invented geometry. */
-export function RecordedPathPreview({ display }: { display: RecordedHikeDisplay | null }) {
+export function RecordedPathPreview({
+  display,
+  height = 180,
+  embedded = false,
+}: {
+  display: RecordedHikeDisplay | null;
+  height?: number;
+  embedded?: boolean;
+}) {
   const p = usePalette();
   const [width, setWidth] = useState(300);
   const points = display?.coordinates ?? [];
   const bounds = display?.bounds;
-  const height = 180;
+
   const segments: { x: number; y: number; length: number; angle: number }[] = [];
+  const isolated: { x: number; y: number }[] = [];
   let lastPosition: readonly number[] | undefined;
   if (bounds && points.length) {
     const longitudeScale = Math.cos((((bounds[1] + bounds[3]) / 2) * Math.PI) / 180);
@@ -51,13 +60,23 @@ export function RecordedPathPreview({ display }: { display: RecordedHikeDisplay 
       (height - dy * scale) / 2 + (bounds[3] - point[1]!) * scale,
     ];
     lastPosition = xy(points[points.length - 1]!);
-    const step = Math.max(1, Math.ceil(points.length / 120));
-    for (let i = step; i < points.length + step; i += step) {
-      const end = Math.min(i, points.length - 1);
-      const start = i - step;
-      if (start >= end || display?.breaks.some((gap) => gap > start && gap <= end)) continue;
+    const step = Math.max(1, Math.ceil(points.length / (embedded ? 64 : 120)));
+    const gaps = new Set(display?.breaks);
+    let start = 0;
+    for (let end = 1; end < points.length; end++) {
+      if (gaps.has(end)) {
+        // A leg with only one fix is still part of the hike.
+        if (end === 1 || gaps.has(end - 1)) {
+          const [x, y] = xy(points[end - 1]!);
+          isolated.push({ x: x!, y: y! });
+        }
+        start = end;
+        continue;
+      }
+      if (end - start < step && !gaps.has(end + 1) && end !== points.length - 1) continue;
       const a = xy(points[start]!);
       const b = xy(points[end]!);
+      start = end;
       const x = b[0]! - a[0]!;
       const y = b[1]! - a[1]!;
       segments.push({
@@ -70,7 +89,7 @@ export function RecordedPathPreview({ display }: { display: RecordedHikeDisplay 
   }
   return (
     <View
-      accessible
+      accessible={!embedded}
       accessibilityLabel={
         points.length ? 'Recorded path preview. Pause gaps are preserved.' : 'No recorded path yet'
       }
@@ -89,13 +108,27 @@ export function RecordedPathPreview({ display }: { display: RecordedHikeDisplay 
           key={i}
           style={{
             position: 'absolute',
-            left: segment.x - segment.length / 2,
+            left: segment.x - segment.length / 2 - 2,
             top: segment.y - 2,
-            width: segment.length,
+            width: segment.length + 4,
             height: 4,
             borderRadius: 2,
             backgroundColor: p.route,
             transform: [{ rotate: `${segment.angle}rad` }],
+          }}
+        />
+      ))}
+      {isolated.map(({ x, y }, i) => (
+        <View
+          key={`fix-${i}`}
+          style={{
+            position: 'absolute',
+            left: x - 3,
+            top: y - 3,
+            width: 6,
+            height: 6,
+            borderRadius: 3,
+            backgroundColor: p.route,
           }}
         />
       ))}
@@ -113,6 +146,8 @@ export function RecordedPathPreview({ display }: { display: RecordedHikeDisplay 
             borderColor: p.surface,
           }}
         />
+      ) : embedded ? (
+        <Text style={{ color: p.muted }}>No recorded positions</Text>
       ) : (
         <View style={{ alignItems: 'center', gap: 12 }}>
           <ProductIcon name="explore" color={p.accent} size={40} />
@@ -138,7 +173,7 @@ export function RecordingScreen({
 }) {
   const p = usePalette();
   const display = capture.view?.state === 'saved' ? null : (capture.view?.display ?? null);
-  const [modeOpen, setModeOpen] = useState(false);
+
   const day = p === palettes.light;
   const route = display?.route;
   const seconds = display?.recordedSeconds ?? 0;
@@ -294,24 +329,26 @@ export function RecordingScreen({
               title="Recording mode"
               subtitle={recordingModes[mode]}
               icon="track"
-              onPress={() => setModeOpen(!modeOpen)}
+              onPress={() => {
+                const modes = Object.keys(recordingModes) as NativeTrackingMode[];
+                ActionSheetIOS.showActionSheetWithOptions(
+                  {
+                    title: 'Recording mode',
+                    options: [
+                      ...modes.map((value) =>
+                        value === mode ? recordingModes[value] + ' ✓' : recordingModes[value],
+                      ),
+                      'Cancel',
+                    ],
+                    cancelButtonIndex: modes.length,
+                  },
+                  (index) => {
+                    const next = modes[index];
+                    if (next) onMode(next);
+                  },
+                );
+              }}
             />
-            {modeOpen ? (
-              <View style={{ gap: 8 }}>
-                {(Object.keys(recordingModes) as NativeTrackingMode[]).map((value) => (
-                  <ProductButton
-                    key={value}
-                    label={recordingModes[value]}
-                    hint={`Choose ${recordingModes[value]} recording`}
-                    selected={mode === value}
-                    onPress={() => {
-                      onMode(value);
-                      setModeOpen(false);
-                    }}
-                  />
-                ))}
-              </View>
-            ) : null}
             <ProductButton
               icon="play"
               label="Start recording"
