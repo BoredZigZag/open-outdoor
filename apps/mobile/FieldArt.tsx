@@ -10,11 +10,6 @@ import { usePalette } from './theme';
 
 const prints = { dawn, night, autumn, forest, alpine, sunset, camp };
 export type Print = keyof typeof prints;
-const covers: Print[] = ['autumn', 'alpine', 'forest', 'sunset', 'dawn'];
-export function journalCover(index: number): Print {
-  return covers[index % covers.length]!;
-}
-
 /** Decorative prints only. Never a geographic representation of the feature. */
 export function FieldArt({
   scene,

@@ -408,19 +408,45 @@ export class RecorderCoordinator {
     return highest;
   }
 
+  private async stopOnce(finishedAt: string) {
+    if (this.stopped) return this.stopped;
+    const sessionId = this.activeSessionId();
+    const stopped = await this.tracker.finish();
+    if (sessionId !== stopped.sessionId) throw new Error('Stopped a different recording');
+    this.stoppedFromRecording = this.stateMachine.state.kind === 'recording';
+    this.stopped = { ...stopped, finishedAt };
+    if (this.stoppedFromRecording) this.stateMachine.pause(finishedAt);
+    return this.stopped;
+  }
+
+  /** Discard only the confirmed session, including a provisional revision after a failed Save. */
+  discard(id: string): Promise<void> {
+    return this.serialize(async () => {
+      const sessionId = this.stopped?.sessionId ?? this.activeSessionId();
+      if (activityId(sessionId) !== id) throw new Error('Recording changed before discard');
+      const stopped = await this.stopOnce(new Date().toISOString());
+      const restore = this.repository.discardRecording(id);
+      try {
+        await this.persist();
+        // Seal the exact stopped spool without importing unwanted samples.
+        await this.tracker.finalize?.(sessionId, stopped.finalSequence);
+      } catch (error) {
+        restore();
+        throw error;
+      }
+      this.stateMachine.discard(sessionId);
+      this.clearStoppedSession();
+    });
+  }
+
   private async finishUnlocked(
     finishedAt = new Date().toISOString(),
   ): Promise<FinishedActivitySummary> {
     if (this.pendingFinish) return this.commitPendingFinish();
     if (!Number.isFinite(Date.parse(finishedAt))) throw new Error('invalid recording finish time');
-    const sessionId = this.activeSessionId();
-    // Stop sensors before any database work that may fail. Retain the stop result
-    // so a retry drains the same sealed spool without trying to stop it twice.
-    const stopped = this.stopped ?? { ...(await this.tracker.finish()), finishedAt };
+    const stopped = await this.stopOnce(finishedAt);
+    const { sessionId } = stopped;
     finishedAt = stopped.finishedAt;
-    if (!this.stopped) this.stoppedFromRecording = this.stateMachine.state.kind === 'recording';
-    this.stopped = stopped;
-    if (this.stateMachine.state.kind === 'recording') this.stateMachine.pause(finishedAt);
     for (let batch = 0; batch < 10_000; batch += 1) {
       const state = this.stateMachine.state;
       const committed =
@@ -473,12 +499,16 @@ export class RecorderCoordinator {
     if (!summary || !stopped) throw new Error('no pending recording finish');
     await this.persist(stopped.sessionId, stopped.finalSequence);
     await this.tracker.finalize?.(stopped.sessionId, stopped.finalSequence);
+    this.clearStoppedSession();
+    return summary;
+  }
+
+  private clearStoppedSession(): void {
     this.pendingFinish = null;
     this.stopped = null;
     this.stoppedFromRecording = false;
     this.synchronizationDirty = false;
     this.pendingAcknowledgement = null;
-    return summary;
   }
 }
 

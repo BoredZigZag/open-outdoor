@@ -22,6 +22,7 @@ import {
   OriginBadge,
   ProductMetric,
   ProductHeader,
+  ProductChoices,
   ProductRow,
   ProductDisclosure,
   ProductNavigation,
@@ -41,6 +42,7 @@ import {
   Alert,
   AppState,
   Platform,
+  FlatList,
   ScrollView,
   type ScrollViewInstance,
   StyleSheet,
@@ -63,7 +65,7 @@ import { ProductSheet } from './ProductSheet';
 import { LocationAccessControls } from './LocationAccessControls';
 import { useLocationAccess } from './useLocationAccess';
 import { JournalHero } from './JournalHero';
-import { FieldArt, journalCover } from './FieldArt';
+import { FieldArt } from './FieldArt';
 import { PlaceNote } from './PlaceNote';
 import {
   RecordingScreen,
@@ -143,7 +145,7 @@ function AppContent({
   const [query, setQuery] = useState('');
   const [placeFilter, setPlaceFilter] = useState<OutdoorPlaceFilter>('all');
   const statePackages = useStatePackages(query, placeFilter);
-  const [coverage, setCoverage] = useState<[number, number, number, number] | null>(null);
+  const [coverage, setCoverage] = useState<[number, number, number, number] | 'hike' | null>(null);
   const scroll = useRef<ScrollViewInstance>(null);
 
   function showCoverage(bounds: [number, number, number, number]) {
@@ -237,10 +239,18 @@ function AppContent({
     const activity = application.repository.activityFor(id);
     if (activity?.lifecycle !== 'finished') return;
     const display = showStoredCapture(application, activity, 'saved');
-    if (display.bounds) showCoverage([...display.bounds]);
-    else setSection('explore');
+    setCoverage(display.bounds ? 'hike' : null);
+    setSection('explore');
 
     setStatus('Saved private hike opened on the map.');
+  }
+
+  function openTrackMap() {
+    if (captureView) {
+      map.setSelectedFeature(captureView.plannedFeatureId ?? null);
+      setCoverage(captureView.display.bounds || recorderState === 'recording' ? 'hike' : null);
+    }
+    setSection('explore');
   }
 
   async function drainPausedCapture(): Promise<void> {
@@ -631,40 +641,43 @@ function AppContent({
     }
   }
 
+  async function discard(): Promise<void> {
+    if (!application || captureOperation.current) return;
+    captureOperation.current = true;
+    setCaptureBusy(true);
+    try {
+      if (recorderState === 'recoverable') {
+        await nativeSpikes.discardRecoverableTrackingSession();
+      } else {
+        if (!captureView) throw new Error('No recording available');
+        await application.recorder.discard(captureView.id);
+      }
+      setFinishReview(false);
+      setRecorderState('idle');
+      setCaptureView(null);
+      captureMetadata.current = null;
+      map.setActiveTrack([]);
+      setCoverage(null);
+      setStatus('Recording discarded.');
+    } catch (error) {
+      if (application.recorder.finishPending) {
+        setRecorderState('stopped');
+        refreshCapturedDisplay('stopped');
+      }
+      setStatus('Discard failed: ' + errorMessage(error));
+    } finally {
+      captureOperation.current = false;
+      setCaptureBusy(false);
+    }
+  }
+
   function confirmDiscard(): void {
     Alert.alert(
-      'Discard interrupted recording?',
-
-      'This action cannot be undone. Saved activities are not affected.',
-
+      recorderState === 'recoverable' ? 'Discard interrupted recording?' : 'Discard this hike?',
+      'This permanently deletes this recording. Your saved hikes will be kept.',
       [
         { text: 'Cancel', style: 'cancel' },
-
-        {
-          text: 'Discard recording',
-
-          style: 'destructive',
-
-          onPress: () => {
-            void nativeSpikes
-
-              .discardRecoverableTrackingSession()
-
-              .then(() => {
-                setRecorderState('idle');
-
-                setCaptureView(null);
-
-                captureMetadata.current = null;
-
-                map.setActiveTrack([]);
-
-                setStatus('Interrupted recording discarded.');
-              })
-
-              .catch((error: unknown) => setStatus('Discard failed: ' + errorMessage(error)));
-          },
-        },
+        { text: 'Discard recording', style: 'destructive', onPress: discard },
       ],
     );
   }
@@ -710,14 +723,33 @@ function AppContent({
     about: 'About and sources',
     advanced: 'Advanced',
   };
-  const savedPreview = useMemo(() => {
-    if (section !== 'saved' || settingsOpen || libraryPage !== 'hikes') return null;
-    if (!application || !library[0]) return null;
-    const activity = application.repository.activityFor(library[0].id);
-    if (!activity) return null;
-    const revision = application.repository.latestRevisionFor(activity.id);
-    return recordedHikeDisplay(storedHikeObservations(activity), revision);
-  }, [application, library, section, settingsOpen, libraryPage]);
+  const savedTabs = (
+    <View
+      style={{
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 4,
+        padding: 4,
+        borderRadius: 28,
+        backgroundColor: palette.selected,
+      }}
+    >
+      <AccessibleButton
+        variant="segment"
+        label="Hikes"
+        hint="Show saved recordings"
+        selected={libraryPage === 'hikes'}
+        onPress={() => setLibraryPage('hikes')}
+      />
+      <AccessibleButton
+        variant="segment"
+        label="Places"
+        hint="Show bookmarks, private notes and check-ins"
+        selected={libraryPage === 'places'}
+        onPress={() => setLibraryPage('places')}
+      />
+    </View>
+  );
   const exploring = !settingsOpen && section === 'explore';
   const recordingBanner =
     active && (settingsOpen || section !== 'track') ? (
@@ -785,7 +817,50 @@ function AppContent({
             visible={!settingsOpen && (section === 'explore' || section === 'search')}
           />
         </View>
-        {settingsOpen || section === 'track' || section === 'saved' ? (
+        {!settingsOpen &&
+        section === 'saved' &&
+        libraryPage === 'hikes' &&
+        application &&
+        library.length ? (
+          <FlatList
+            data={library}
+            keyExtractor={(activity) => activity.id}
+            initialNumToRender={3}
+            maxToRenderPerBatch={3}
+            windowSize={5}
+            contentContainerStyle={[styles.container, { gap: 16 }]}
+            ListHeaderComponent={
+              <View style={{ gap: 16 }}>
+                <ProductHeader title="Saved" onSettings={openSettings} />
+                {savedTabs}
+              </View>
+            }
+            renderItem={({ item, index }) => (
+              <View style={{ gap: 12 }}>
+                {index === 1 ? (
+                  <Text accessibilityRole="header" style={{ fontFamily: 'Georgia', fontSize: 23 }}>
+                    Earlier hikes
+                  </Text>
+                ) : null}
+                <JournalHero
+                  activity={item}
+                  newest={index === 0}
+                  repository={application.repository}
+                  disabled={active || recorderState === 'recoverable' || captureBusy}
+                  onPress={() => showSavedCapture(item.id)}
+                />
+              </View>
+            )}
+            ListFooterComponent={
+              <View style={{ gap: 4 }}>
+                <Text style={{ color: palette.muted, fontSize: 14 }}>Saved on this device</Text>
+                <Text style={{ color: palette.muted, fontSize: 12 }}>
+                  Protomaps © OpenStreetMap contributors
+                </Text>
+              </View>
+            }
+          />
+        ) : settingsOpen || section === 'track' || section === 'saved' ? (
           <ScrollView
             ref={scroll}
             keyboardShouldPersistTaps="handled"
@@ -815,7 +890,7 @@ function AppContent({
             {!settingsOpen && section === 'track' ? (
               <RecordingScreen
                 onSettings={openSettings}
-                onMap={() => setSection('explore')}
+                onMap={openTrackMap}
                 capture={capture}
                 mode={mode}
                 onMode={setMode}
@@ -823,83 +898,19 @@ function AppContent({
             ) : null}
             {!settingsOpen && section === 'saved' ? (
               <View style={{ gap: 16 }}>
-                <View
-                  style={{
-                    flexDirection: 'row',
-                    flexWrap: 'wrap',
-                    gap: 4,
-                    padding: 4,
-                    borderRadius: 28,
-                    backgroundColor: palette.selected,
-                  }}
-                >
-                  <AccessibleButton
-                    variant="segment"
-                    label="Hikes"
-                    hint="Show saved recordings"
-                    selected={libraryPage === 'hikes'}
-                    onPress={() => setLibraryPage('hikes')}
-                  />
-                  <AccessibleButton
-                    variant="segment"
-                    label="Places"
-                    hint="Show bookmarks, private notes and check-ins"
-                    selected={libraryPage === 'places'}
-                    onPress={() => setLibraryPage('places')}
-                  />
-                </View>
-                {libraryPage === 'hikes' && savedPreview ? (
-                  <View style={{ gap: 12 }}>
-                    <JournalHero
-                      name={library[0]!.name}
-                      date={new Date(library[0]!.startedAt).toLocaleDateString()}
-                      distance={
-                        savedPreview.route
-                          ? `${(savedPreview.route.distanceM / 1000).toFixed(1)} km`
-                          : '—'
-                      }
-                      time={recordingTime(savedPreview.recordedSeconds)}
-                      disabled={active || recorderState === 'recoverable' || captureBusy}
-                      onPress={() => showSavedCapture(library[0]!.id)}
+                {savedTabs}
+                {libraryPage === 'places' &&
+                  savedPlaces.map((place) => (
+                    <ProductRow
+                      key={place.featureId}
+                      title={place.featureName}
+                      subtitle={`${place.bookmarked ? 'Bookmarked · ' : ''}${place.note ? '1 note · ' : ''}${place.checkIns.length} check-ins`}
+                      icon="saved"
+                      onPress={() => {
+                        setSavedPlace({ id: place.featureId, name: place.featureName });
+                      }}
                     />
-                    <ProductDisclosure title="Recorded path" icon="track">
-                      <RecordedPathPreview display={savedPreview} />
-                    </ProductDisclosure>
-                    {library.length > 1 ? (
-                      <Text
-                        accessibilityRole="header"
-                        style={{ fontFamily: 'Georgia', fontSize: 23 }}
-                      >
-                        Earlier hikes
-                      </Text>
-                    ) : null}
-                  </View>
-                ) : null}
-                {libraryPage === 'hikes'
-                  ? library
-                      .slice(savedPreview ? 1 : 0)
-                      .map((activity, index) => (
-                        <ProductRow
-                          key={activity.id}
-                          scene={journalCover(index + 1)}
-                          title={activity.name}
-                          subtitle={new Date(activity.startedAt).toLocaleDateString()}
-                          icon="explore"
-                          disabled={active || recorderState === 'recoverable' || captureBusy}
-                          onPress={() => showSavedCapture(activity.id)}
-                        />
-                      ))
-                  : savedPlaces.map((place) => (
-                      <ProductRow
-                        key={place.featureId}
-                        title={place.featureName}
-                        subtitle={`${place.bookmarked ? 'Bookmarked · ' : ''}${place.note ? '1 note · ' : ''}${place.checkIns.length} check-ins`}
-                        icon="saved"
-                        onPress={() => {
-                          setSavedPlace({ id: place.featureId, name: place.featureName });
-                        }}
-                      />
-                    ))}
+                  ))}
                 {(libraryPage === 'hikes' ? library.length === 0 : savedPlaces.length === 0) ? (
                   <View style={{ paddingVertical: 24, gap: 20, alignItems: 'center' }}>
                     <FieldArt
@@ -962,23 +973,16 @@ function AppContent({
             {settingsOpen && settingsPage === 'appearance' ? (
               <View style={{ gap: 12 }}>
                 <FieldArt scene={appearance === 'light' ? 'dawn' : 'night'} />
-                {([null, 'light', 'dark', 'high-contrast'] as const).map((value) => (
-                  <ProductRow
-                    key={value ?? 'device'}
-                    title={
-                      value === null
-                        ? 'Device appearance'
-                        : value === 'high-contrast'
-                          ? 'High contrast'
-                          : value === 'light'
-                            ? 'Light'
-                            : 'Dark'
-                    }
-                    subtitle={appearanceOverride === value ? 'Selected' : undefined}
-                    icon={appearanceOverride === value ? 'check' : 'settings'}
-                    onPress={() => onAppearance(value)}
-                  />
-                ))}
+                <ProductChoices<Appearance | 'device'>
+                  value={appearanceOverride ?? 'device'}
+                  options={[
+                    { value: 'device', label: 'Device appearance' },
+                    { value: 'light', label: 'Light' },
+                    { value: 'dark', label: 'Dark' },
+                    { value: 'high-contrast', label: 'High contrast' },
+                  ]}
+                  onChange={(value) => onAppearance(value === 'device' ? null : value)}
+                />
                 <Text style={{ marginTop: 16 }}>Text size follows your device.</Text>
               </View>
             ) : null}
@@ -1090,7 +1094,11 @@ function AppContent({
           section={settingsOpen ? null : section}
           onChange={(next) => {
             setSettingsOpen(false);
-            setSection(next);
+            if (section === 'track' && next === 'explore' && active) openTrackMap();
+            else {
+              setCoverage(null);
+              setSection(next);
+            }
           }}
         />
       </SafeAreaView>
@@ -1109,7 +1117,6 @@ function AppContent({
         onClose={() => setFinishReview(false)}
       >
         <OriginBadge origin="user" />
-        <RecordedPathPreview display={captureView?.display ?? null} />
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
           <ProductMetric
             label="Distance"
@@ -1126,7 +1133,7 @@ function AppContent({
         </View>
         <Text>
           {recorderState === 'stopped'
-            ? 'Recording stopped. Retry saving this hike on your device.'
+            ? 'Recording stopped. Retry saving or discard this hike.'
             : 'Save this hike on your device.'}
         </Text>
         <AccessibleButton
@@ -1156,7 +1163,15 @@ function AppContent({
           disabled={captureBusy}
           onPress={() => setFinishReview(false)}
         />
-        <Text accessibilityLiveRegion="polite">{status.includes('failed') ? status : ''}</Text>
+        <AccessibleButton
+          label="Discard hike…"
+          hint="Ask for confirmation before deleting this recording without saving"
+          destructive
+          disabled={captureBusy}
+          onPress={confirmDiscard}
+        />
+        {status.includes('failed') ? <Text accessibilityLiveRegion="polite">{status}</Text> : null}
+        <RecordedPathPreview display={captureView?.display ?? null} />
       </ProductSheet>
     </View>
   );

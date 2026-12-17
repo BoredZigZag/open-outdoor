@@ -85,7 +85,6 @@ button,
 .map-toolbar,
 .product-header,
 .search-field,
-.category,
 h3 {
   display: flex;
   align-items: center;
@@ -142,8 +141,7 @@ button[aria-pressed='true'],
   background: var(--danger);
   color: var(--onAccent);
 }
-.icon-button,
-.map-tools > summary {
+.icon-button {
   border: 1px solid var(--rule);
   background: var(--surface);
   border-radius: 50%;
@@ -318,12 +316,11 @@ html:not([data-appearance='light']) .plot:before {
   padding: 9px;
   outline: 2px solid #143b2d;
 }
-.map-toolbar {
+.map-actions {
   position: absolute;
   inset: 18px 17px auto;
 }
 .map-toolbar button,
-.map-tools > summary,
 .recording-card .print button {
   background: var(--surface);
   box-shadow: var(--lift);
@@ -336,25 +333,80 @@ html:not([data-appearance='light']) .plot:before {
   font-weight: 500;
   color: var(--muted);
 }
-.map-tools {
-  position: absolute;
-  right: 16px;
-  bottom: 16px;
+.quick-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  padding: 0 6px;
+  margin: -8px -6px;
 }
-.map-tools > summary::-webkit-details-marker {
-  display: none;
+.quick-row button {
+  flex: none;
+  min-width: 52px;
+  white-space: nowrap;
+  max-width: none;
+  padding: 0;
+  background: transparent;
+  color: var(--text);
+  border: 0;
+  font-size: 0.82rem;
 }
-.map-tools > summary {
-  margin-left: auto;
-}
-.map-tools .card {
+.quick-row button > span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  min-height: 34px;
+  padding: 4px 8px;
+  border: 1px solid var(--rule);
   background: var(--surface);
-  border-radius: var(--radius);
-  padding: 14px;
-  width: min(85vw, 335px);
-  max-height: 32vh;
-  overflow: auto;
+  border-radius: 32px;
+}
+.quick-row button[aria-pressed='true'] > span {
+  color: var(--onAccent);
+  background: var(--accent);
+}
+.map-quick {
+  margin-top: 0;
+  gap: 7px;
+}
+.map-quick button > span {
+  padding-inline: 12px;
+  box-shadow: 0 2px 6px #102a2526;
+}
+.map-quick svg {
+  width: 17px;
+  height: 17px;
+}
+@media (max-width: 360px) {
+  .quick-row {
+    gap: 3px;
+  }
+  .quick-row button {
+    font-size: 0.76rem;
+  }
+  .quick-row button > span {
+    gap: 3px;
+    padding-inline: 5px;
+  }
+  .map-quick button > span {
+    padding-inline: 7px;
+  }
+}
+[popover] {
+  width: min(90vw, 355px);
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 22px;
   box-shadow: var(--lift);
+  padding: 20px;
+}
+[popover] select {
+  width: 100%;
+  margin-block: 8px;
 }
 figcaption {
   position: absolute;
@@ -385,8 +437,7 @@ figcaption {
   border-radius: 4px;
 }
 .title-row,
-.access-preview,
-.category {
+.access-preview {
   justify-content: space-between;
 }
 .eyebrow {
@@ -482,12 +533,13 @@ select,
   width: 100%;
 }
 .search-field {
-  padding: 0 15px;
+  padding: 0 0 0 15px;
   border-radius: 30px;
   box-shadow: var(--lift);
   border-color: var(--rule);
 }
 .search-field input {
+  min-width: 0;
   border: none;
   background: none;
   padding-inline: 0;
@@ -496,13 +548,39 @@ input::placeholder {
   color: var(--muted);
   opacity: 1;
 }
-.category select {
-  width: auto;
-  max-width: 60%;
+.filters {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+}
+.filters.active {
   background: var(--selected);
-  border: 0;
-  font-weight: 600;
-  font-size: 0.91rem;
+}
+.filters:focus-within {
+  outline: 3px solid var(--focus);
+}
+.filters select {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+#detail-menu label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+}
+#detail-menu input {
+  width: 22px;
+  height: 22px;
+  min-height: 0;
+  accent-color: var(--accent);
 }
 label {
   font-weight: 600;
@@ -720,9 +798,7 @@ dd {
   .plot {
     width: min(110%, 84vh, 850px);
   }
-  .map-tools {
-    bottom: 30px;
-  }
+
   #surface,
   .product-header {
     max-width: 760px;

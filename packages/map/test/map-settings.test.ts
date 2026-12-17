@@ -18,7 +18,8 @@ vi.mock('../../../apps/mobile/ProductComponents', () => ({
   ProductCard: (props: { title: string; children: unknown }) => createElement('card', props),
   ProductRow: (props: { title: string; onPress: () => void }) =>
     createElement('button', { ...props, label: props.title }),
-  ProductHeader: 'header',
+  ProductHeader: (props: { action?: React.ReactNode }) =>
+    createElement('header', props, props.action),
   ProductMetric: () => null,
   ProductDisclosure: (props: { title: string; children: unknown }) =>
     createElement('disclosure', props),
@@ -157,6 +158,16 @@ it('shows package visibility and routes public and private coverage to Explore',
       .find((node) => node.props.accessibilityLabel === 'Hide Synthetic New York')!
       .props.onValueChange(false),
   );
+  expect(button('Add a map')).toBeUndefined();
+  expect(root.root.findByType('header').findByType('button').props.label).toBe('+ Add');
+  await act(async () => button('+ Add').props.onPress());
+  await act(async () => button('From laptop').props.onPress());
+  const header = () => root.root.findByType('header').props;
+  expect(header().title).toBe('Connect to laptop');
+  await act(async () => header().onBack());
+  expect(header().title).toBe('Add a map');
+  await act(async () => header().onBack());
+  expect(header().title).toBe('Maps');
   expect(packages.change).toHaveBeenCalledWith('NY', 'visibility');
   await act(async () => button('Synthetic New York').props.onPress());
   await act(async () => button('Coverage').props.onPress());

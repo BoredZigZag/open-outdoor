@@ -166,6 +166,13 @@ export class RecorderStateMachine {
     return this.state;
   }
 
+  discard(sessionId: string): void {
+    if (this.current.kind === 'idle' || this.current.sessionId !== sessionId)
+      throw new RecorderTransitionError(this.current.kind, 'discard');
+    this.observations.clear();
+    this.current = { kind: 'idle' };
+  }
+
   finish(finishedAt: string): RecorderState {
     if (this.current.kind !== 'recording' && this.current.kind !== 'paused') {
       throw new RecorderTransitionError(this.current.kind, 'finish');

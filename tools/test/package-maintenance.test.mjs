@@ -68,7 +68,17 @@ test('external restoration skips valid files and never replaces an active file w
   }
 });
 
-test('Git policy permits notices and manifests but rejects complete generated datasets and private staging', () => {
+test('Git policy accepts public archive names and rejects unpacked datasets and private staging', () => {
+  assert.deepEqual(
+    prohibitedPackageFiles([
+      'public-packages/US/open-outdoor-US-CO.zip',
+      'public-packages/US/open-outdoor-US-index.zip',
+      'public-packages/US/open-outdoor-public-release-manifest.json',
+      'public-packages/US/private.zip',
+      'public-packages/US/CO/state.sqlite',
+    ]),
+    ['public-packages/US/private.zip', 'public-packages/US/CO/state.sqlite'],
+  );
   assert.deepEqual(
     prohibitedPackageFiles([
       'packages/map/src/assets/state-packages/US/NY/manifest.json',

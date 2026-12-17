@@ -270,6 +270,20 @@ export class InMemoryPrivateRepository {
     return structuredClone(created);
   }
 
+  /** Remove just this session. A failed write can restore it without rolling back journal edits. */
+  discardRecording(activityId: string): () => void {
+    const { activities, associations, revisions } = this.data;
+    this.data = {
+      ...this.data,
+      activities: activities.filter((item) => item.id !== activityId),
+      associations: associations.filter((item) => item.activityId !== activityId),
+      revisions: revisions.filter((item) => item.activityId !== activityId),
+    };
+    return () => {
+      this.data = { ...this.data, activities, associations, revisions };
+    };
+  }
+
   appendSamples(activityId: string, samples: readonly ImmutableActivitySample[]): RecordedActivity {
     this.appendSampleBatch(activityId, samples);
     return this.activityFor(activityId)!;
@@ -514,6 +528,7 @@ export type PrivateRepository = Pick<
   | 'exportSnapshot'
   | 'captureRecordingSnapshot'
   | 'createActivity'
+  | 'discardRecording'
   | 'appendSamples'
   | 'appendSampleBatch'
   | 'activityFor'

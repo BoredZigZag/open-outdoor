@@ -171,6 +171,59 @@ describe('WP-503 recorder I/O hardening', () => {
     expect(finalize).toHaveBeenCalledTimes(2);
     expect(repository.exportSnapshot().revisions).toHaveLength(1);
   });
+  it.each(['recording', 'paused', 'failed save'])(
+    'discards a %s hike without saving it',
+    async (state) => {
+      const { recorder, tracker, commit, repository } = fixture();
+      repository.createActivity({
+        id: 'older',
+        name: 'Keep',
+        startedAt: batch.createdAt,
+        finishedAt: null,
+        mode: 'balanced',
+        lifecycle: 'recording',
+      });
+      repository.updateActivityLifecycle('older', 'finished', batch.createdAt);
+      const activity = await recorder.start('balanced', 'Walk', batch.createdAt, 'plan');
+      tracker.inject(batch);
+      await recorder.synchronize();
+      const stop = vi.spyOn(tracker, 'finish');
+      const seal = vi.spyOn(tracker, 'finalize');
+      if (state === 'paused') await recorder.pause();
+      if (state === 'failed save') {
+        commit.mockRejectedValueOnce(new Error('disk full'));
+        await expect(recorder.finish()).rejects.toThrow('disk full');
+      }
+      await recorder.discard(activity.id);
+      expect(stop).toHaveBeenCalledOnce();
+      expect(seal).toHaveBeenCalledExactlyOnceWith(batch.sessionId, 1);
+      expect(recorder.finishPending).toBe(false);
+      expect(recorder.stateMachine.state.kind).toBe('idle');
+      expect(recorder.stateMachine.committedObservations).toEqual([]);
+      const snapshot = repository.exportSnapshot();
+      expect(snapshot.activities.map((a) => a.id)).toEqual(['older']);
+      expect(snapshot.revisions).toEqual([]);
+      expect(snapshot.associations).toEqual([]);
+      expect(commit).toHaveBeenLastCalledWith(snapshot, undefined);
+      await recorder.start('balanced');
+    },
+  );
+
+  it('rejects stale confirmation and keeps a failed discard retryable', async () => {
+    const { recorder, tracker, commit, repository } = fixture();
+    const activity = await recorder.start('balanced');
+    const stop = vi.spyOn(tracker, 'finish');
+    await expect(recorder.discard('wrong')).rejects.toThrow('changed');
+    expect(stop).not.toHaveBeenCalled();
+    commit.mockRejectedValueOnce(new Error('disk unavailable'));
+    await expect(recorder.discard(activity.id)).rejects.toThrow('disk unavailable');
+    expect(repository.activityFor(activity.id)).toBeDefined();
+    expect(recorder.finishPending).toBe(true);
+    await recorder.discard(activity.id);
+    expect(stop).toHaveBeenCalledOnce();
+    expect(repository.activityFor(activity.id)).toBeUndefined();
+  });
+
   it('performs no snapshot writes for 720 empty refreshes', async () => {
     const { recorder, commit } = fixture();
     await recorder.start('balanced');

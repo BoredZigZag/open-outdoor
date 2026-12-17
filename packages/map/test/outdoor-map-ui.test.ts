@@ -2,11 +2,13 @@ import { createElement } from 'react';
 import { act, create } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { OutdoorMapAdapter, parseMapDataset, type OutdoorFeatureSummary } from '../src';
+import { recordedHikeDisplay } from '../../recorder/src';
 import { palettes } from '@open-outdoor/shared';
 
 const mocks = vi.hoisted(() => ({
   query: vi.fn(),
   jump: vi.fn(),
+  zoom: vi.fn(),
   fit: vi.fn(),
   expansion: vi.fn(),
   routeColor: '#ef7826',
@@ -104,6 +106,7 @@ vi.mock('../../../apps/mobile/node_modules/react-native', () => ({
 vi.mock('../../../apps/mobile/accessibility', () => ({ ProductText: 'text' }));
 vi.mock('../../../apps/mobile/ProductComponents', () => ({
   ProductButton: 'button',
+  ProductChoices: 'choices',
   ProductCard: 'card',
   ProductDisclosure: 'disclosure',
   ProductRow: 'row',
@@ -183,7 +186,8 @@ async function mount() {
     root = create(createElement(OutdoorMap, props), {
       createNodeMock: (element) => {
         if (element.type === 'native-map') return { queryRenderedFeatures: mocks.query };
-        if (element.type === 'camera') return { jumpTo: mocks.jump, fitBounds: mocks.fit };
+        if (element.type === 'camera')
+          return { jumpTo: mocks.jump, zoomTo: mocks.zoom, fitBounds: mocks.fit };
         if (element.type === 'source') return { getClusterExpansionZoom: mocks.expansion };
         return null;
       },
@@ -426,16 +430,18 @@ it('recreates the native surface after tab changes while retaining camera and se
   expect(adapter.getSnapshot().selectedFeatureId).toBe(point.id);
 });
 
-it('uses one sheet for tools, legend, details and notes, and clears it when leaving Explore', async () => {
+it('uses one sheet for categories, legend, details and notes, and clears it when leaving Explore', async () => {
   await mount();
   const sheet = () => root.root.findByType('sheet');
   await act(async () =>
     root.root
-      .findAllByType('button')
-      .find((node) => node.props.label === 'All places')!
+      .findAllByType('pressable')
+      .find((node) => node.props.accessibilityLabel === 'Places')!
       .props.onPress(),
   );
-  expect(sheet().props.title).toBe('Map tools');
+  expect(sheet().props.title).toBe('Categories');
+  expect(sheet().findByType('choices').props.options).toHaveLength(33);
+  await act(async () => sheet().props.onClose());
   await act(async () =>
     root.root
       .findAllByType('button')
@@ -454,10 +460,15 @@ it('uses one sheet for tools, legend, details and notes, and clears it when leav
       .props.onPress(),
   );
   expect(sheet().props.title).toBe(point.properties.name);
+  expect(
+    sheet()
+      .findAllByType('row')
+      .some((node) => node.props.title === 'My note'),
+  ).toBe(false);
   await act(async () =>
     root.root
-      .findAllByType('row')
-      .find((node) => node.props.title === 'My note')!
+      .findAllByType('button')
+      .find((node) => node.props.label === 'My note')!
       .props.onPress(),
   );
   expect(sheet().props.title).toBe('Place note');
@@ -572,30 +583,36 @@ it('ignores a pending map hit after switching to Search', async () => {
   expect(adapter.getSnapshot().selectedFeatureId).toBeNull();
 });
 
-it('retains consecutive zoom controls used while Search has no native camera', async () => {
+it('opens categories directly from the Search field and applies a filter without moving the camera', async () => {
   props.section = 'search';
   await mount();
   await act(async () =>
     root.root
-      .findAllByType('button')
-      .find((node) => node.props.hint === 'Choose categories for results and map')!
+      .findAllByType('icon-button')
+      .find((node) => node.props.label === 'Filters')!
       .props.onPress(),
   );
+  const sheet = root.root.findByType('sheet');
+  expect(sheet.props.title).toBe('Categories');
+  expect(sheet.findAllByType('button')).toHaveLength(0);
+  await act(async () => sheet.findByType('choices').props.onChange('water'));
+  expect(props.onPlaceFilterChange).toHaveBeenCalledWith('water');
+  expect(sheet.props.visible).toBe(false);
+  expect(mocks.jump).not.toHaveBeenCalled();
+});
+
+it('keeps consecutive zoom controls on Explore', async () => {
+  await mount();
+  await act(async () => root.root.findByType('native-map').props.onDidFinishRenderingMapFully());
   const zoomIn = () =>
     root.root
-      .findAllByType('button')
-      .find((node) => node.props.label === 'Zoom in')!
+      .findAllByType('pressable')
+      .find((node) => node.props.accessibilityLabel === 'Zoom in')!
       .props.onPress();
+  const zoom = adapter.getSnapshot().camera.zoom;
   await act(async () => zoomIn());
   await act(async () => zoomIn());
-  expect(mocks.jump).not.toHaveBeenCalled();
-  props = { ...props, section: 'explore' };
-  await act(async () => root.update(createElement(OutdoorMap, props)));
-  await act(async () => root.root.findByType('native-map').props.onDidFinishRenderingMapFully());
-  expect(mocks.jump).toHaveBeenLastCalledWith({
-    center: [...adapter.getSnapshot().camera.center],
-    zoom: adapter.getSnapshot().camera.zoom + 2,
-  });
+  expect(mocks.zoom).toHaveBeenLastCalledWith(zoom + 2, { duration: 160 });
 });
 
 it('ignores a cluster expansion that finishes after leaving Explore', async () => {
@@ -703,4 +720,99 @@ it('keeps restricted campsite directions disabled and bookmarks the same indexed
     bookmarked: true,
     note: '',
   });
+});
+
+it('keeps Search quick filters in one scrollable row and selects Campsites', async () => {
+  props.section = 'search';
+  await mount();
+  const row = root.root.findAllByType('scroll').find((node) => node.props.horizontal)!;
+  const filters = row.findAllByType('pressable');
+  expect(filters.map((node) => node.props.accessibilityLabel)).toEqual([
+    'All',
+    'Campsites',
+    'Wild',
+    'Water',
+  ]);
+  await act(async () => filters[1]!.props.onPress());
+  expect(props.onPlaceFilterChange).toHaveBeenCalledWith('campsite');
+});
+
+it('provides the approved three quick controls on Explore', async () => {
+  await mount();
+  const row = root.root.findAllByType('scroll').find((node) => node.props.horizontal)!;
+  const chips = row.findAllByType('pressable');
+  expect(chips.map((node) => node.props.accessibilityLabel)).toEqual([
+    'Places',
+    'Layers',
+    'Detail',
+  ]);
+  await act(async () => chips[1]!.props.onPress());
+  expect(props.onOpenMaps).toHaveBeenCalledOnce();
+  await act(async () => chips[2]!.props.onPress());
+  const sheet = root.root.findByType('sheet');
+  expect(sheet.props.title).toBe('Marker detail');
+  expect(sheet.findAllByType('button')).toHaveLength(0);
+  expect(
+    sheet.findByType('choices').props.options.map((option: { value: string }) => option.value),
+  ).toEqual(['automatic', 'fewer', 'more']);
+  await act(async () => sheet.findByType('choices').props.onChange('more'));
+  expect(sheet.props.visible).toBe(false);
+  await act(async () => chips[2]!.props.onPress());
+  expect(sheet.findByType('choices').props.value).toBe('more');
+  expect(root.root.findByType('sheet').props.visible).toBe(true);
+});
+
+it('waits for the first free-form fix, then shows the recorded segments without bridging a pause', async () => {
+  const view = {
+    id: 'walk',
+    name: 'Walk',
+    state: 'recording' as const,
+    display: recordedHikeDisplay([]),
+  };
+  props = { ...props, coverage: 'hike', capture: { ...props.capture, state: 'recording', view } };
+  await mount();
+  expect(props.onCoverageShown).not.toHaveBeenCalled();
+  const points = [
+    [-74, 42],
+    [-74.001, 42],
+    [-74.002, 42],
+    [-74.003, 42],
+  ] as const;
+  async function update(count: number) {
+    const display = recordedHikeDisplay(
+      points.slice(0, count).map((coordinate, i) => ({
+        coordinate,
+        segment: i < 2 ? 1 : 2,
+        sequence: i + 1,
+        horizontalAccuracyM: 4,
+        recordedAt: new Date(i * 60000).toISOString(),
+      })),
+    );
+    props = { ...props, capture: { ...props.capture, view: { ...view, display } } };
+    await act(async () => {
+      adapter.setActiveTrack(display.coordinates, display.breaks);
+      root.update(createElement(OutdoorMap, props));
+    });
+  }
+  await update(1);
+  expect(mocks.jump).toHaveBeenLastCalledWith(
+    expect.objectContaining({ center: points[0], zoom: 16 }),
+  );
+  expect(props.onCoverageShown).toHaveBeenCalledOnce();
+  props.coverage = null;
+  await update(4);
+  expect(mocks.fit).not.toHaveBeenCalled();
+  const source = (id: string) =>
+    root.root.findAllByType('source').find((n) => n.props.id === id)!.props.data;
+  expect(source('recorded-track').features.map((f: any) => f.geometry.coordinates)).toEqual([
+    points.slice(0, 2),
+    points.slice(2),
+  ]);
+  expect(source('recorded-position').features[0].geometry.coordinates).toEqual(points[3]);
+  props.coverage = 'hike';
+  await act(async () => root.update(createElement(OutdoorMap, props)));
+  expect(mocks.fit).toHaveBeenCalledWith(
+    [-74.003, 42, -74, 42],
+    expect.objectContaining({ padding: expect.objectContaining({ top: 130, bottom: 126 }) }),
+  );
 });

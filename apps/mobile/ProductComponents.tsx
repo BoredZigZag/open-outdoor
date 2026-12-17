@@ -596,12 +596,81 @@ export function ProductDisclosure({
   );
 }
 
+export function ProductChoices<Value extends string>({
+  options,
+  value,
+  onChange,
+}: {
+  options: readonly { value: Value; label: string; icon?: string; color?: string }[];
+  value: Value;
+  onChange: (value: Value) => void;
+}) {
+  const p = usePalette();
+  const [focused, setFocused] = useState<Value | null>(null);
+  return (
+    <View accessibilityRole="radiogroup">
+      {options.map((option) => {
+        const checked = option.value === value;
+        return (
+          <Pressable
+            key={option.value}
+            accessibilityLabel={option.label}
+            accessibilityRole="radio"
+            accessibilityState={{ checked }}
+            onPress={() => onChange(option.value)}
+            onFocus={() => setFocused(option.value)}
+            onBlur={() => setFocused(null)}
+            style={({ pressed }) => ({
+              minHeight: t.target.minimum,
+              paddingHorizontal: 12,
+              paddingVertical: 8,
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 10,
+              borderRadius: 14,
+              borderWidth: 2,
+              borderColor: focused === option.value ? p.focus : 'transparent',
+              backgroundColor: pressed || checked ? p.selected : 'transparent',
+            })}
+          >
+            {option.icon && option.color ? (
+              <View
+                accessibilityElementsHidden
+                style={{
+                  width: 28,
+                  height: 28,
+                  borderRadius: 14,
+                  backgroundColor: option.color,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Text style={{ color: '#ffffff', fontSize: 13, fontWeight: '800' }}>
+                  {option.icon}
+                </Text>
+              </View>
+            ) : null}
+            <Text
+              style={{ flex: 1, color: p.text, fontSize: 16, fontWeight: checked ? '700' : '500' }}
+            >
+              {option.label}
+            </Text>
+            {checked ? <ProductIcon name="check" color={p.accent} /> : null}
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
 export function ProductHeader({
+  action,
   title,
   onBack,
   onSettings,
 }: {
   title: string;
+  action?: ReactNode;
   onBack?: () => void;
   onSettings?: () => void;
 }) {
@@ -622,6 +691,7 @@ export function ProductHeader({
       >
         {title}
       </Text>
+      {action}
       {onSettings ? (
         <ProductIconButton label="Settings" icon="settings" onPress={onSettings} />
       ) : null}

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import { hikeSampleIndex, type HikeRouteDetails } from '@open-outdoor/shared/hike-route';
 import { ProductText as Text } from './accessibility';
 import { ProductButton, ProductDisclosure, usePalette } from './ProductComponents';
@@ -59,9 +59,49 @@ export function HikeDetails({
   ];
   return (
     <View style={{ gap: 12 }}>
-      <Text accessibilityRole="header" style={{ fontFamily: 'Georgia', fontSize: 26 }}>
-        {recorded ? 'Captured hike' : 'Hike overview'}
-      </Text>
+      <View
+        style={{
+          flexDirection: 'row',
+          flexWrap: 'wrap',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: 6,
+        }}
+      >
+        <Text accessibilityRole="header" style={{ fontFamily: 'Georgia', fontSize: 26 }}>
+          {recorded ? 'Captured hike' : 'Hike overview'}
+        </Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+          {[false, true].map((km) => (
+            <Pressable
+              key={String(km)}
+              accessibilityRole="button"
+              accessibilityLabel={km ? 'Kilometres / metres' : 'Miles / feet'}
+              accessibilityState={{ selected: metric === km }}
+              onPress={() => setMetric(km)}
+              style={{ minHeight: 52, minWidth: 52, justifyContent: 'center' }}
+            >
+              {({ pressed }) => (
+                <Text
+                  style={{
+                    fontWeight: '700',
+                    textAlign: 'center',
+                    paddingVertical: 7,
+                    paddingHorizontal: 8,
+                    borderRadius: 18,
+                    overflow: 'hidden',
+                    backgroundColor:
+                      metric === km ? palette.accent : pressed ? palette.selected : palette.surface,
+                    color: metric === km ? palette.onAccent : palette.text,
+                  }}
+                >
+                  {km ? 'km' : 'mi'}
+                </Text>
+              )}
+            </Pressable>
+          ))}
+        </View>
+      </View>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
         {stats.map(([label, value]) => (
           <View
@@ -256,11 +296,6 @@ export function HikeDetails({
             : ''}
         </Text>
       </ProductDisclosure>
-      <ProductButton
-        label={metric ? 'Miles / feet' : 'Kilometres / metres'}
-        hint="Change units for hike statistics and the elevation chart"
-        onPress={() => setMetric(!metric)}
-      />
     </View>
   );
 }

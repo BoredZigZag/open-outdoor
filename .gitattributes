@@ -26,3 +26,5 @@ packages/map/src/assets/us-canada-territories-z7-z9.pmtiles filter=lfs diff=lfs 
 packages/map/src/assets/state-packages/US/*/DATA_NOTICES.md text eol=lf
 docs/reference/STATE_DATA_PACKAGE_TRACKER.md text eol=lf
 docs/reference/ALL_DATASETS_TRACKER.md text eol=lf
+public-packages/US/*.zip filter=lfs diff=lfs merge=lfs -text
+public-packages/US/SHA256SUMS.txt text eol=lf

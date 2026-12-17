@@ -2,9 +2,7 @@
 
 ## Storage policy
 
-Git holds source definitions, rights decisions, adapters, schemas, tests, manifests, checksums, notices and inventories. Complete state GeoJSON, search indexes, import parts and SQLite files are ignored generated outputs, including for Git LFS. `pnpm map:storage:verify` enforces this in quality and privacy CI. This migration preserves local files and does not rewrite Git/LFS history: historical copies remain, but new versions no longer accumulate there.
-
-`PrivateData/` stays local, ignored and excluded from public acquisition, public artifact storage and CI. The small default New York reference and fixed overview basemaps remain bundled application assets. The complete 50-state catalog distribution is removed from Git. Fresh clones contain state metadata; ordinary code checks use the bundled starter and synthetic fixtures without downloading 50 states.
+Commit verified public ZIP archives under `public-packages/US/` through Git LFS with their matching source definitions, manifests, checksums, notices and inventories. Keep unpacked GeoJSON, search indexes, import parts and SQLite outputs ignored. `pnpm map:storage:verify` checks tracked paths. Private inputs, packages, credentials and evidence stay outside public distribution. Stock app builds still bundle only the overview basemaps.
 
 ## API acquisition and caching
 
@@ -33,15 +31,20 @@ For complete release verification, restore or acquire all required states, then 
 
 ## Publish redistribution-approved public packages
 
-Public state archives may be published as GitHub Release assets after the existing rights, privacy, package, loader and backup checks pass. This keeps generated datasets out of Git commits and CI artifacts. Never include private packages, source archives, private evidence or credentials. Publish only states whose manifests say `publicDistribution: true` and `classification: SOURCE_REDISTRIBUTABLE`; follow each source's attribution and redistribution conditions. Keep the verified external public backup as the recovery copy.
+Ship future public packages through the same pull request as their metadata. Do not upload them to GitHub Releases. Existing releases remain unchanged. Only include states marked `publicDistribution: true` and `classification: SOURCE_REDISTRIBUTABLE`. Follow all attribution and redistribution conditions.
 
-Build an asset directory from the completed public backup receipt with the pinned Python runtime:
+After the rights, privacy, package and loader checks pass, complete and verify the external public backup described below. Run the exporter with Git LFS installed. It reads the completed public backup from local settings or an explicit `--backup-release` directory. It checks receipt hashes, file names, permissions and archive CRCs before replacing the tracked set. Stable filenames allow Git history to retain earlier versions.
 
 ```powershell
-uv run --frozen --group loader python tools/packages/export_public_package_release.py --output .scratch/public-github-release-<date>
+pnpm map:public:export
+git add -- public-packages/US
+git lfs status
+pnpm map:storage:verify
 ```
 
-The exporter checks every input against the backup receipt, creates one archive per state plus inventories, verifies archive CRCs and emits SHA-256 checksums and a release manifest. Review the report and exact asset directory, then upload the complete directory to a dated GitHub Release on the verified metadata commit. Keep each asset below GitHub's per-asset size limit. A downloaded state archive can be extracted into a local external mirror and restored with `pnpm map:public:restore -- <STATE> --from <mirror>`.
+Review the staged archive list, checksums and matching metadata before committing. Keep the external backup as a recovery copy. To try the export without updating the repository, pass `--output` with a new scratch directory to the Python exporter.
+
+After the first repository export, fetch a single state with `git lfs pull --include="public-packages/US/open-outdoor-US-CO.zip"`. Verify its SHA-256 against `public-packages/US/SHA256SUMS.txt`, extract it to a local mirror, then run `pnpm map:public:restore -- CO --from <mirror>`. To avoid fetching all packages when cloning, set `GIT_LFS_SKIP_SMUDGE=1` for the clone and pull the required basemap with `git lfs pull --include="packages/map/src/assets/*.pmtiles"`.
 
 ## Restore exact snapshots from external storage
 

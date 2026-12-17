@@ -1,7 +1,9 @@
 import { FieldArt } from './FieldArt';
 import { designTokens as tokens, palettes } from '@open-outdoor/shared';
-import { useState } from 'react';
-import { View } from 'react-native';
+import { useMemo, useState } from 'react';
+import { savedHikeFrame } from './savedHikeMap';
+import { SavedMapBackground } from './SavedMapBackground';
+import { ActionSheetIOS, View } from 'react-native';
 import { type NativeTrackingMode } from './nativeSpikes';
 import { ProductText as Text } from './accessibility';
 import {
@@ -29,30 +31,64 @@ export function recordingTime(seconds: number): string {
     .join(':');
 }
 
-/** A route preview uses durable coordinates, with no basemap or invented geometry. */
-export function RecordedPathPreview({ display }: { display: RecordedHikeDisplay | null }) {
+/** Render the private trace independently so missing tiles never hide a recording. */
+export function RecordedPathPreview({
+  display,
+  height = 180,
+  embedded = false,
+  showMap = false,
+}: {
+  display: RecordedHikeDisplay | null;
+  height?: number;
+  embedded?: boolean;
+  showMap?: boolean;
+}) {
   const p = usePalette();
-  const [width, setWidth] = useState(300);
+  const [width, setWidth] = useState(showMap ? 0 : 300);
   const points = display?.coordinates ?? [];
   const bounds = display?.bounds;
-  const height = 180;
+  const frame = useMemo(
+    () => (showMap && bounds ? savedHikeFrame(bounds, width, height) : null),
+    [showMap, bounds, width, height],
+  );
+  let firstPosition: readonly number[] | undefined;
+
   const segments: { x: number; y: number; length: number; angle: number }[] = [];
-  if (bounds && points.length > 1) {
+  const isolated: { x: number; y: number }[] = [];
+  let lastPosition: readonly number[] | undefined;
+  if (bounds && points.length && width > 0) {
     const longitudeScale = Math.cos((((bounds[1] + bounds[3]) / 2) * Math.PI) / 180);
-    const dx = Math.max(0.00001, (bounds[2] - bounds[0]) * longitudeScale);
-    const dy = Math.max(0.00001, bounds[3] - bounds[1]);
-    const scale = Math.min(Math.max(1, width - 48) / dx, (height - 48) / dy);
-    const xy = (point: readonly number[]) => [
-      (width - dx * scale) / 2 + (point[0]! - bounds[0]) * longitudeScale * scale,
-      (height - dy * scale) / 2 + (bounds[3] - point[1]!) * scale,
-    ];
-    const step = Math.max(1, Math.ceil(points.length / 120));
-    for (let i = step; i < points.length + step; i += step) {
-      const end = Math.min(i, points.length - 1);
-      const start = i - step;
-      if (start >= end || display?.breaks.some((gap) => gap > start && gap <= end)) continue;
+    const dx = (bounds[2] - bounds[0]) * longitudeScale;
+    const dy = bounds[3] - bounds[1];
+    const scale = Math.min(
+      Math.max(1, width - 48) / Math.max(0.00001, dx),
+      (height - 48) / Math.max(0.00001, dy),
+    );
+    const xy =
+      frame?.project ??
+      ((point: readonly number[]) => [
+        (width - dx * scale) / 2 + (point[0]! - bounds[0]) * longitudeScale * scale,
+        (height - dy * scale) / 2 + (bounds[3] - point[1]!) * scale,
+      ]);
+    if (showMap && points.length > 1) firstPosition = xy(points[0]!);
+    lastPosition = xy(points[points.length - 1]!);
+    const step = Math.max(1, Math.ceil(points.length / (embedded ? 64 : 120)));
+    const gaps = new Set(display?.breaks);
+    let start = 0;
+    for (let end = 1; end < points.length; end++) {
+      if (gaps.has(end)) {
+        // A leg with only one fix is still part of the hike.
+        if (end === 1 || gaps.has(end - 1)) {
+          const [x, y] = xy(points[end - 1]!);
+          isolated.push({ x: x!, y: y! });
+        }
+        start = end;
+        continue;
+      }
+      if (end - start < step && !gaps.has(end + 1) && end !== points.length - 1) continue;
       const a = xy(points[start]!);
       const b = xy(points[end]!);
+      start = end;
       const x = b[0]! - a[0]!;
       const y = b[1]! - a[1]!;
       segments.push({
@@ -63,13 +99,17 @@ export function RecordedPathPreview({ display }: { display: RecordedHikeDisplay 
       });
     }
   }
+  const separateStart =
+    firstPosition &&
+    lastPosition &&
+    Math.hypot(firstPosition[0]! - lastPosition[0]!, firstPosition[1]! - lastPosition[1]!) > 15;
   return (
     <View
-      accessible
+      accessible={!embedded}
       accessibilityLabel={
         points.length ? 'Recorded path preview. Pause gaps are preserved.' : 'No recorded path yet'
       }
-      onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
+      onLayout={(event) => setWidth(Math.round(event.nativeEvent.layout.width))}
       style={{
         height,
         backgroundColor: p.selected,
@@ -79,27 +119,75 @@ export function RecordedPathPreview({ display }: { display: RecordedHikeDisplay 
         justifyContent: 'center',
       }}
     >
-      {segments.map((segment, i) => (
+      {frame ? <SavedMapBackground frame={frame} /> : null}
+      {(showMap ? [8, 4] : [4]).flatMap((stroke) =>
+        segments.map((segment, i) => (
+          <View
+            key={stroke + '-' + i}
+            style={{
+              position: 'absolute',
+              left: segment.x - (segment.length + stroke) / 2,
+              top: segment.y - stroke / 2,
+              width: segment.length + stroke,
+              height: stroke,
+              borderRadius: stroke / 2,
+              backgroundColor: stroke === 4 ? p.route : p.surface,
+              transform: [{ rotate: `${segment.angle}rad` }],
+            }}
+          />
+        )),
+      )}
+      {separateStart && firstPosition ? (
         <View
-          key={i}
           style={{
             position: 'absolute',
-            left: segment.x - segment.length / 2,
-            top: segment.y - 2,
-            width: segment.length,
-            height: 4,
-            borderRadius: 2,
+            left: firstPosition[0]! - 6,
+            top: firstPosition[1]! - 6,
+            width: 12,
+            height: 12,
+            borderRadius: 6,
+            borderWidth: 3,
+            borderColor: p.accent,
+            backgroundColor: p.surface,
+          }}
+        />
+      ) : null}
+      {isolated.map(({ x, y }, i) => (
+        <View
+          key={`fix-${i}`}
+          style={{
+            position: 'absolute',
+            left: x - 3,
+            top: y - 3,
+            width: 6,
+            height: 6,
+            borderRadius: 3,
             backgroundColor: p.route,
-            transform: [{ rotate: `${segment.angle}rad` }],
           }}
         />
       ))}
-      {points.length < 2 ? (
+      {lastPosition ? (
+        <View
+          style={{
+            position: 'absolute',
+            left: lastPosition[0]! - 6,
+            top: lastPosition[1]! - 6,
+            width: 12,
+            height: 12,
+            borderRadius: 6,
+            backgroundColor: showMap && separateStart ? p.route : p.accent,
+            borderWidth: 2,
+            borderColor: p.surface,
+          }}
+        />
+      ) : points.length ? null : embedded ? (
+        <Text style={{ color: p.muted }}>No recorded positions</Text>
+      ) : (
         <View style={{ alignItems: 'center', gap: 12 }}>
           <ProductIcon name="explore" color={p.accent} size={40} />
-          <Text style={{ color: p.muted }}>Your path appears here</Text>
+          <Text style={{ color: p.muted }}>No recorded positions yet</Text>
         </View>
-      ) : null}
+      )}
     </View>
   );
 }
@@ -119,7 +207,7 @@ export function RecordingScreen({
 }) {
   const p = usePalette();
   const display = capture.view?.state === 'saved' ? null : (capture.view?.display ?? null);
-  const [modeOpen, setModeOpen] = useState(false);
+
   const day = p === palettes.light;
   const route = display?.route;
   const seconds = display?.recordedSeconds ?? 0;
@@ -275,24 +363,26 @@ export function RecordingScreen({
               title="Recording mode"
               subtitle={recordingModes[mode]}
               icon="track"
-              onPress={() => setModeOpen(!modeOpen)}
+              onPress={() => {
+                const modes = Object.keys(recordingModes) as NativeTrackingMode[];
+                ActionSheetIOS.showActionSheetWithOptions(
+                  {
+                    title: 'Recording mode',
+                    options: [
+                      ...modes.map((value) =>
+                        value === mode ? recordingModes[value] + ' ✓' : recordingModes[value],
+                      ),
+                      'Cancel',
+                    ],
+                    cancelButtonIndex: modes.length,
+                  },
+                  (index) => {
+                    const next = modes[index];
+                    if (next) onMode(next);
+                  },
+                );
+              }}
             />
-            {modeOpen ? (
-              <View style={{ gap: 8 }}>
-                {(Object.keys(recordingModes) as NativeTrackingMode[]).map((value) => (
-                  <ProductButton
-                    key={value}
-                    label={recordingModes[value]}
-                    hint={`Choose ${recordingModes[value]} recording`}
-                    selected={mode === value}
-                    onPress={() => {
-                      onMode(value);
-                      setModeOpen(false);
-                    }}
-                  />
-                ))}
-              </View>
-            ) : null}
             <ProductButton
               icon="play"
               label="Start recording"

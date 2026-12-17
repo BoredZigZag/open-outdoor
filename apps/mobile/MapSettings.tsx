@@ -105,6 +105,7 @@ export function MapSettings({
   const [selectedId, setSelectedId] = useState('');
   const [draft, setDraft] = useState<ImportedMapDataset | null>(null);
   const [addAction, setAddAction] = useState<'files' | 'geojson' | null>(null);
+  const hasMaps = statePackages.packages.length > 0 || imports.datasets.length > 0;
   const entry = statePackages.packages.find((item) => item.state === selectedId);
   const dataset = imports.datasets.find((item) => item.id === selectedId);
   const title =
@@ -150,11 +151,20 @@ export function MapSettings({
     <View style={{ gap: 6 }}>
       <ProductHeader
         title={title}
+        action={
+          page === 'index' && hasMaps ? (
+            <ProductButton
+              label="+ Add"
+              hint="Add a map from Files or laptop, or import a private dataset"
+              onPress={() => setPage('add')}
+            />
+          ) : null
+        }
         onBack={() => {
           if (page === 'index') onBack?.();
           else {
             setDraft(null);
-            setPage(page === 'import' ? 'add' : 'index');
+            setPage(page === 'import' || page === 'laptop' ? 'add' : 'index');
           }
         }}
       />
@@ -264,15 +274,17 @@ export function MapSettings({
               }
             />
           ) : null}
-          <View style={{ marginTop: 20 }}>
-            <ProductButton
-              icon="map"
-              label="Add a map"
-              hint="Install from Files or laptop, or import a private dataset"
-              primary
-              onPress={() => setPage('add')}
-            />
-          </View>
+          {!hasMaps ? (
+            <View style={{ marginTop: 20 }}>
+              <ProductButton
+                icon="map"
+                label="Add a map"
+                hint="Install from Files or laptop, or import a private dataset"
+                primary
+                onPress={() => setPage('add')}
+              />
+            </View>
+          ) : null}
         </>
       ) : null}
       {page === 'bundled' ? (

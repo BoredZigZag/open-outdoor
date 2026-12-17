@@ -3,6 +3,7 @@ import { act, create } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const native = vi.hoisted(() => ({
+  alert: vi.fn(),
   available: false,
   loadError: 'Synthetic unavailable build',
   inspectTrackingSession: vi.fn(async () => null),
@@ -13,11 +14,26 @@ vi.mock('../../../apps/mobile/node_modules/react-native', () => ({
   Image: 'image',
   Pressable: 'pressable',
   ScrollView: 'scroll',
+  FlatList: ({
+    data,
+    renderItem,
+    ListHeaderComponent,
+  }: {
+    data: unknown[];
+    renderItem: (entry: { item: unknown; index: number }) => React.ReactNode;
+    ListHeaderComponent: React.ReactNode;
+  }) =>
+    createElement(
+      'list',
+      {},
+      ListHeaderComponent,
+      ...data.map((item, index) => renderItem({ item, index })),
+    ),
   Platform: { OS: 'ios' },
   AppState: { currentState: 'inactive', addEventListener: () => ({ remove: () => {} }) },
   StyleSheet: { create: (value: unknown) => value },
   useColorScheme: () => 'light',
-  Alert: {},
+  Alert: { alert: native.alert },
 }));
 vi.mock('../../../apps/mobile/node_modules/react-native-safe-area-context', () => ({
   SafeAreaProvider: 'safe-provider',
@@ -79,7 +95,7 @@ vi.mock('../../../apps/mobile/ProductSheet', () => ({
 }));
 vi.mock('../../../apps/mobile/RecordingScreen', () => ({
   RecordingScreen: 'recording',
-  RecordedPathPreview: () => null,
+  RecordedPathPreview: 'path-preview',
   recordingTime: () => '00:00:00',
   recordingModes: { balanced: 'Balanced' },
 }));
@@ -204,7 +220,7 @@ it('opens saved notes directly even when their map package is absent', async () 
   expect(root.root.findByType('map').props.statePackages.packages).toEqual([]);
 });
 
-it('loads only the requested saved hike and frames its track on Explore', async () => {
+it('previews every saved hike from its own coordinates and opens the selected track on Explore', async () => {
   native.available = true;
   const repository = new InMemoryPrivateRepository();
   const startedAt = '2026-10-03T12:00:00Z';
@@ -231,6 +247,37 @@ it('loads only the requested saved hike and frames its track on Explore', async 
     },
   ]);
   repository.updateActivityLifecycle('hike', 'finished', '2026-10-03T12:01:00Z');
+  const earlier = '2026-10-02T12:00:00Z';
+  repository.createActivity({
+    id: 'older',
+    name: 'Earlier route',
+    lifecycle: 'recording',
+    mode: 'balanced',
+    startedAt: earlier,
+    finishedAt: null,
+  });
+  const points = [
+    [-77, 42],
+    [-77.001, 42],
+    [-77.001, 42.001],
+    [-77.002, 42.001],
+  ] as const;
+  repository.appendSamples(
+    'older',
+    points.map((coordinate, i) => ({
+      activityId: 'older',
+      sequence: i + 1,
+      coordinate,
+      recordedAt: new Date(Date.parse(earlier) + i * 10000).toISOString(),
+      horizontalAccuracyM: 5,
+      verticalAccuracyM: null,
+      altitudeM: null,
+      pressureKPa: null,
+      paused: false,
+      segment: i < 2 ? 1 : 2,
+    })),
+  );
+  repository.updateActivityLifecycle('older', 'finished', '2026-10-02T12:01:00Z');
   const read = vi.spyOn(repository, 'activityFor');
   const snapshot = vi.spyOn(repository, 'exportSnapshot');
   vi.mocked(createMobileApplication).mockImplementation(
@@ -241,9 +288,21 @@ it('loads only the requested saved hike and frames its track on Explore', async 
   });
   expect(read).not.toHaveBeenCalled();
   await act(async () => root.root.findByType('navigation').props.onChange('saved'));
-  expect(read).toHaveBeenCalledExactlyOnceWith('hike');
-  await act(async () => root.root.findByType('pressable').props.onPress());
-  expect(root.root.findByType('map').props.coverage).toEqual([-74, 42, -74, 42]);
+  expect(read.mock.calls).toEqual([['hike'], ['older']]);
+  const cards = root.root.findAllByType('pressable');
+  expect(cards).toHaveLength(2);
+  for (const card of cards) {
+    expect(card.props.accessibilityLabel).toContain('View on map');
+    expect(card.findAllByType('image')).toHaveLength(0);
+  }
+  expect(cards[0]!.findByType('path-preview').props.display.coordinates).toEqual([[-74, 42]]);
+  expect(cards[1]!.findByType('path-preview').props.display).toMatchObject({
+    coordinates: points,
+    breaks: [2],
+  });
+  await act(async () => cards[1]!.props.onPress());
+  expect(root.root.findByType('map').props.coverage).toBe('hike');
+  expect(root.root.findByType('map').props.capture.view.display.coordinates).toEqual(points);
   expect(root.root.findByType('navigation').props.section).toBe('explore');
   expect(snapshot).not.toHaveBeenCalled();
 });
@@ -392,7 +451,52 @@ it('reviews before saving, keeps recording on return, and retains a failed save 
   await act(async () => root.root.findByType('navigation').props.onChange('saved'));
   const cover = root.root.findByType('pressable');
   expect(cover.props.accessibilityLabel).toContain('Synthetic hike');
-  expect(cover.props.disabled).toBe(false);
-  expect(cover.findAllByType('image')).toHaveLength(1);
+  expect(cover.props.disabled).toBe(true);
+  expect(cover.props.accessibilityLabel).toContain('No recorded positions');
+  expect(cover.findAllByType('image')).toHaveLength(0);
   expect(cover.props.onPress).toEqual(expect.any(Function));
+});
+
+it('requires confirmation to discard from the finish sheet and clears the recorded path', async () => {
+  native.available = true;
+  const repository = new InMemoryPrivateRepository();
+  const activity = repository.createActivity({
+    id: 'activity-live',
+    name: 'Walk',
+    lifecycle: 'recording',
+    mode: 'balanced',
+    startedAt: '2026-10-03T12:00:00Z',
+    finishedAt: null,
+  });
+  const recorder = { start: async () => activity, discard: vi.fn(), finish: vi.fn() };
+  vi.mocked(createMobileApplication).mockImplementation(
+    async (map) => ({ map, repository, recorder }) as never,
+  );
+  await act(async () => {
+    root = create(createElement(App));
+  });
+  const map = root.root.findByType('map');
+  const capture = () => map.props.capture;
+  await act(async () => {
+    await capture().onStart();
+  });
+  await act(async () => {
+    await capture().onFinish();
+  });
+  const discard = () =>
+    root.root
+      .findAllByType('button')
+      .find((b) => b.props.label === 'Discard hike…')!
+      .props.onPress();
+  await act(async () => discard());
+  expect(native.alert.mock.lastCall?.[2][0].style).toBe('cancel');
+  expect(recorder.discard).not.toHaveBeenCalled();
+  expect(capture().state).toBe('recording');
+  await act(async () => native.alert.mock.lastCall?.[2][1].onPress());
+  expect(recorder.discard).toHaveBeenCalledExactlyOnceWith(activity.id);
+  expect(recorder.finish).not.toHaveBeenCalled();
+  expect(map.props.adapter.setActiveTrack).toHaveBeenLastCalledWith([]);
+  expect(capture().state).toBe('idle');
+  expect(capture().view).toBeNull();
+  expect(root.root.findAllByType('sheet')).toHaveLength(0);
 });
