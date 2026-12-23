@@ -71,6 +71,48 @@ it('opens a native recording mode picker without displacing Start and respects c
   expect(onMode).toHaveBeenCalledWith('high-accuracy');
 });
 
+it('shows the Track map from the first fix through pauses, without refreshing unchanged tiles', async () => {
+  const onMap = vi.fn();
+  snapshot.mockResolvedValue('data:image/png;base64,example');
+  const update = async (state: string, coordinates: number[][], bounds: number[] | null) => {
+    const screen = createElement(RecordingScreen, {
+      mode: 'balanced',
+      onMode: vi.fn(),
+      onMap,
+      onSettings: vi.fn(),
+      capture: {
+        state,
+        status: 'Ready',
+        view: { state, display: { coordinates, bounds, breaks: [], recordedSeconds: 4 } },
+      } as never,
+    });
+    await act(async () => {
+      if (coordinates.length === 0) tree = create(screen);
+      else tree.update(screen);
+    });
+  };
+  await update('recording', [], null);
+  expect(JSON.stringify(tree.toJSON())).toContain('Waiting for GPS');
+  expect(tree.root.findAllByType(RecordedPathPreview)).toHaveLength(0);
+  const first = [-74, 42],
+    second = [-73.99, 42.005];
+  await update('recording', [first], [...first, ...first]);
+  const preview = tree.root.findByType(RecordedPathPreview);
+  expect(preview.props.showMap).toBe(true);
+  await act(async () =>
+    preview.findAllByType('view')[0]!.props.onLayout({ nativeEvent: { layout: { width: 366 } } }),
+  );
+  expect(snapshot.mock.lastCall?.[0].center[0]).toBe(-74);
+  await update('recording', [first, second], [...first, ...second]);
+  await update('paused', [first, second, [-73.995, 42.003]], [...first, ...second]);
+  expect(snapshot).toHaveBeenCalledTimes(2);
+  expect(preview.props.display.coordinates).toHaveLength(3);
+  expect(control('Resume')).toBeDefined();
+  await act(async () => control('Map').props.onPress());
+  expect(onMap).toHaveBeenCalledOnce();
+  snapshot.mockReset();
+});
+
 it('marks only the active choice and reports the chosen value', async () => {
   const onChange = vi.fn();
   await act(async () => {

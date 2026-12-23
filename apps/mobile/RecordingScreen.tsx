@@ -44,12 +44,14 @@ export function RecordedPathPreview({
   showMap?: boolean;
 }) {
   const p = usePalette();
-  const [width, setWidth] = useState(showMap ? 0 : 300);
+  const thumbnail = embedded && !showMap && height <= 80;
+  const [width, setWidth] = useState(showMap ? 0 : thumbnail ? height : 300);
   const points = display?.coordinates ?? [];
   const bounds = display?.bounds;
   const frame = useMemo(
     () => (showMap && bounds ? savedHikeFrame(bounds, width, height) : null),
-    [showMap, bounds, width, height],
+    // A new GPS sample inside the current extent needs only a new stroke.
+    [showMap, bounds?.[0], bounds?.[1], bounds?.[2], bounds?.[3], width, height],
   );
   let firstPosition: readonly number[] | undefined;
 
@@ -60,9 +62,10 @@ export function RecordedPathPreview({
     const longitudeScale = Math.cos((((bounds[1] + bounds[3]) / 2) * Math.PI) / 180);
     const dx = (bounds[2] - bounds[0]) * longitudeScale;
     const dy = bounds[3] - bounds[1];
+    const padding = thumbnail ? 22 : 48;
     const scale = Math.min(
-      Math.max(1, width - 48) / Math.max(0.00001, dx),
-      (height - 48) / Math.max(0.00001, dy),
+      Math.max(1, width - padding) / Math.max(0.00001, dx),
+      (height - padding) / Math.max(0.00001, dy),
     );
     const xy =
       frame?.project ??
@@ -113,7 +116,7 @@ export function RecordedPathPreview({
       style={{
         height,
         backgroundColor: p.selected,
-        borderRadius: 22,
+        borderRadius: thumbnail ? 16 : 22,
         overflow: 'hidden',
         alignItems: 'center',
         justifyContent: 'center',
@@ -209,6 +212,7 @@ export function RecordingScreen({
   const display = capture.view?.state === 'saved' ? null : (capture.view?.display ?? null);
 
   const day = p === palettes.light;
+  const active = capture.state !== 'idle';
   const route = display?.route;
   const seconds = display?.recordedSeconds ?? 0;
   const speed =
@@ -222,12 +226,14 @@ export function RecordingScreen({
   }[capture.state];
   return (
     <View style={{ marginHorizontal: -tokens.space.xl }}>
-      <View style={{ minHeight: 285 }}>
-        <FieldArt
-          scene={day ? 'dawn' : 'night'}
-          height={285}
-          style={{ borderRadius: 0, width: '100%', position: 'absolute' }}
-        />
+      <View style={{ minHeight: active ? undefined : 285 }}>
+        {!active ? (
+          <FieldArt
+            scene={day ? 'dawn' : 'night'}
+            height={285}
+            style={{ borderRadius: 0, width: '100%', position: 'absolute' }}
+          />
+        ) : null}
         <View
           style={{
             flexDirection: 'row',
@@ -235,12 +241,15 @@ export function RecordingScreen({
             justifyContent: 'space-between',
             paddingHorizontal: 22,
             paddingTop: 6,
+            gap: 10,
+            flexWrap: 'wrap',
           }}
         >
           <Text
             accessibilityRole="header"
             style={{
-              flex: 1,
+              flexGrow: 1,
+              flexShrink: 1,
               color: p.text,
               fontFamily: 'Georgia',
               fontSize: 39,
@@ -249,24 +258,69 @@ export function RecordingScreen({
           >
             Track
           </Text>
+          {active ? (
+            <ProductButton
+              label="Map"
+              icon="map"
+              hint="Open this track on the full map"
+              onPress={onMap}
+            />
+          ) : null}
           <ProductIconButton label="Settings" icon="settings" onPress={onSettings} />
         </View>
-        <View
-          style={{ alignSelf: 'flex-end', marginRight: 18, marginTop: 'auto', marginBottom: 42 }}
-        >
-          <ProductButton
-            label="Map"
-            icon="map"
-            hint="Return to the map and current track"
-            onPress={onMap}
-          />
-        </View>
+        {active ? (
+          <View style={{ marginTop: 12, marginHorizontal: 12 }}>
+            {display?.coordinates.length ? (
+              <>
+                <RecordedPathPreview display={display} height={234} showMap />
+                <Text
+                  style={{
+                    color: p.muted,
+                    fontSize: 12,
+                    textAlign: 'right',
+                    marginTop: 4,
+                    marginRight: 8,
+                  }}
+                >
+                  Protomaps © OpenStreetMap contributors
+                </Text>
+              </>
+            ) : (
+              <View
+                style={{
+                  height: 234,
+                  borderRadius: 22,
+                  backgroundColor: p.selected,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 12,
+                }}
+              >
+                <ProductIcon name="location" color={p.accent} size={32} />
+                <Text style={{ color: p.text, textAlign: 'center' }}>
+                  {capture.state === 'recording' ? 'Waiting for GPS' : 'No recorded positions'}
+                </Text>
+              </View>
+            )}
+          </View>
+        ) : (
+          <View
+            style={{ alignSelf: 'flex-end', marginRight: 18, marginTop: 'auto', marginBottom: 42 }}
+          >
+            <ProductButton
+              label="Map"
+              icon="map"
+              hint="Return to the map and current track"
+              onPress={onMap}
+            />
+          </View>
+        )}
       </View>
       <View
         style={{
-          marginTop: -30,
+          marginTop: active ? 0 : -30,
           paddingHorizontal: 22,
-          paddingTop: 20,
+          paddingTop: active ? 10 : 20,
           borderTopLeftRadius: 30,
           borderTopRightRadius: 30,
           backgroundColor: p.background,
@@ -356,7 +410,6 @@ export function RecordingScreen({
             degraded={display?.gpsQuality === 'Degraded' || display?.gpsQuality === 'Poor'}
           />
         </View>
-        {capture.state !== 'idle' ? <ElevationStrip display={display} /> : null}
         {capture.state === 'idle' ? (
           <>
             <ProductRow
@@ -443,11 +496,7 @@ export function RecordingScreen({
             />
           </View>
         )}
-        {display ? (
-          <ProductDisclosure title="Recorded path" icon="track">
-            <RecordedPathPreview display={display} />
-          </ProductDisclosure>
-        ) : null}
+        {active ? <ElevationStrip display={display} /> : null}
         {capture.status.startsWith('Ready') ||
         /^Recording |^Paused |^Resumed /.test(capture.status) ? null : (
           <Text

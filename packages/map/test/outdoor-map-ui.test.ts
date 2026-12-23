@@ -762,6 +762,41 @@ it('provides the approved three quick controls on Explore', async () => {
   expect(root.root.findByType('sheet').props.visible).toBe(true);
 });
 
+it('shows saved stats without a second recorder or unrelated planned controls', async () => {
+  const onCloseSaved = vi.fn();
+  const display = recordedHikeDisplay([
+    {
+      sequence: 1,
+      coordinate: [-74, 42],
+      horizontalAccuracyM: 4,
+      recordedAt: new Date(0).toISOString(),
+    },
+  ]);
+  props = {
+    ...props,
+    capture: {
+      ...props.capture,
+      onCloseSaved,
+      view: { id: 'walk', name: 'Walk', state: 'saved', display },
+    },
+  };
+  await mount();
+  const row = root.root.findAllByType('row').find((n) => n.props.title === 'Walk')!;
+  expect(row.props.subtitle).toContain('km');
+  const close = root.root
+    .findAllByType('icon-button')
+    .find((n) => n.props.label === 'Close saved hike')!;
+  await act(async () => close.props.onPress());
+  expect(onCloseSaved).toHaveBeenCalledOnce();
+  await act(async () => row.props.onPress());
+  const labels = root.root.findAllByType('button').map((n) => n.props.label);
+  expect(labels).not.toContain('Start recording');
+  expect(labels).not.toContain('Planned');
+  expect(
+    root.root.findAllByType('disclosure').some((n) => n.props.title === 'Recording details'),
+  ).toBe(true);
+});
+
 it('waits for the first free-form fix, then shows the recorded segments without bridging a pause', async () => {
   const view = {
     id: 'walk',

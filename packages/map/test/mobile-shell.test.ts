@@ -33,6 +33,7 @@ vi.mock('../../../apps/mobile/node_modules/react-native', () => ({
   AppState: { currentState: 'inactive', addEventListener: () => ({ remove: () => {} }) },
   StyleSheet: { create: (value: unknown) => value },
   useColorScheme: () => 'light',
+  useWindowDimensions: () => ({ width: 390, fontScale: 1 }),
   Alert: { alert: native.alert },
 }));
 vi.mock('../../../apps/mobile/node_modules/react-native-safe-area-context', () => ({
@@ -58,10 +59,15 @@ vi.mock('../../../apps/mobile/ProductComponents', async () => {
     usePalette: () => palettes.light,
     ProductButton: (props: { label: string }) => createElement('button', props, props.label),
     ProductCard: 'card',
-    ProductHeader: (props: { onBack?: () => void; onSettings?: () => void }) =>
+    ProductHeader: (props: {
+      action?: React.ReactNode;
+      onBack?: () => void;
+      onSettings?: () => void;
+    }) =>
       createElement(
         'header',
         props,
+        props.action,
         props.onSettings
           ? createElement('button', { label: 'Settings', onPress: props.onSettings })
           : null,
@@ -112,6 +118,7 @@ import { InMemoryPrivateRepository } from '../../storage/src';
 let root: ReturnType<typeof create>;
 beforeEach(() => {
   native.available = false;
+  native.alert.mockClear();
   vi.mocked(createMobileApplication).mockReset();
 });
 afterEach(async () => {
@@ -280,8 +287,11 @@ it('previews every saved hike from its own coordinates and opens the selected tr
   repository.updateActivityLifecycle('older', 'finished', '2026-10-02T12:01:00Z');
   const read = vi.spyOn(repository, 'activityFor');
   const snapshot = vi.spyOn(repository, 'exportSnapshot');
+  const deleteSavedHike = vi.fn(async (id: string) => {
+    repository.discardRecording(id);
+  });
   vi.mocked(createMobileApplication).mockImplementation(
-    async (map) => ({ repository, map }) as never,
+    async (map) => ({ repository, map, deleteSavedHike }) as never,
   );
   await act(async () => {
     root = create(createElement(App));
@@ -289,7 +299,9 @@ it('previews every saved hike from its own coordinates and opens the selected tr
   expect(read).not.toHaveBeenCalled();
   await act(async () => root.root.findByType('navigation').props.onChange('saved'));
   expect(read.mock.calls).toEqual([['hike'], ['older']]);
-  const cards = root.root.findAllByType('pressable');
+  const cards = root.root
+    .findAllByType('pressable')
+    .filter((node) => node.props.accessibilityLabel.includes('View on map'));
   expect(cards).toHaveLength(2);
   for (const card of cards) {
     expect(card.props.accessibilityLabel).toContain('View on map');
@@ -300,11 +312,51 @@ it('previews every saved hike from its own coordinates and opens the selected tr
     coordinates: points,
     breaks: [2],
   });
+  expect(cards[0]!.findByType('path-preview').props.showMap).toBe(false);
+  await act(async () =>
+    root.root
+      .findAllByType('button')
+      .find((b) => b.props.label === 'Maps')!
+      .props.onPress(),
+  );
+  expect(cards[0]!.findByType('path-preview').props.showMap).toBe(true);
+  expect(read.mock.calls).toHaveLength(2);
   await act(async () => cards[1]!.props.onPress());
   expect(root.root.findByType('map').props.coverage).toBe('hike');
   expect(root.root.findByType('map').props.capture.view.display.coordinates).toEqual(points);
   expect(root.root.findByType('navigation').props.section).toBe('explore');
   expect(snapshot).not.toHaveBeenCalled();
+  await act(async () => root.root.findByType('navigation').props.onChange('saved'));
+  const remove = async (name: string) => {
+    await act(async () =>
+      root.root
+        .findAllByType('pressable')
+        .find((b) => b.props.accessibilityLabel.startsWith('Delete ' + name))!
+        .props.onPress(),
+    );
+    const [title, message, buttons] = native.alert.mock.lastCall!;
+    expect(title).toBe('Delete saved hike?');
+    expect(message).toContain(name);
+    expect(buttons[0].style).toBe('cancel');
+    expect(buttons[1].style).toBe('destructive');
+    return buttons[1].onPress;
+  };
+  const map = root.root.findByType('map');
+  const first = await remove('Synthetic');
+  expect(deleteSavedHike).not.toHaveBeenCalled();
+  await act(async () => first());
+  expect(map.props.capture.view.id).toBe('older');
+  expect(repository.listFinishedHikes()).toHaveLength(1);
+  deleteSavedHike.mockRejectedValueOnce(new Error('Storage locked'));
+  const fail = await remove('Earlier route');
+  await act(async () => fail());
+  expect(native.alert).toHaveBeenLastCalledWith('Could not delete hike', 'Storage locked');
+  expect(map.props.capture.view.id).toBe('older');
+  const retry = await remove('Earlier route');
+  await act(async () => retry());
+  expect(map.props.adapter.setActiveTrack).toHaveBeenLastCalledWith([]);
+  expect(map.props.capture.view).toBeNull();
+  expect(JSON.stringify(root.toJSON())).toContain('No hikes yet');
 });
 
 it.each(['start', 'recover'])(
@@ -449,7 +501,10 @@ it('reviews before saving, keeps recording on return, and retains a failed save 
   expect(root.root.findAllByType('sheet')).toHaveLength(0);
   expect(root.root.findByType('recording').props.capture.state).toBe('idle');
   await act(async () => root.root.findByType('navigation').props.onChange('saved'));
-  const cover = root.root.findByType('pressable');
+  const [cover, remove] = root.root.findAllByType('pressable');
+  expect(remove.props.disabled).toBe(false);
+  await act(async () => remove.props.onPress());
+  expect(native.alert.mock.lastCall?.[0]).toBe('Delete saved hike?');
   expect(cover.props.accessibilityLabel).toContain('Synthetic hike');
   expect(cover.props.disabled).toBe(true);
   expect(cover.props.accessibilityLabel).toContain('No recorded positions');

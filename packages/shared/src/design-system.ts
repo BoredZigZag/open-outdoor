@@ -137,6 +137,8 @@ export const palettes = {
 export type Palette = { readonly [K in keyof typeof palettes.light]: string };
 
 export type IconName =
+  | 'trash'
+  | 'list'
   | 'explore'
   | 'search'
   | 'track'
@@ -176,6 +178,58 @@ export type IconName =
 export const iconPaths: Readonly<
   Record<IconName, readonly (readonly (readonly [number, number])[])[]>
 > = {
+  trash: [
+    [
+      [3, 6],
+      [21, 6],
+    ],
+    [
+      [9, 6],
+      [9, 3],
+      [15, 3],
+      [15, 6],
+    ],
+    [
+      [5, 6],
+      [6.5, 21],
+      [17.5, 21],
+      [19, 6],
+    ],
+    [
+      [10, 10],
+      [10, 17],
+    ],
+    [
+      [14, 10],
+      [14, 17],
+    ],
+  ],
+  list: [
+    [
+      [3, 5],
+      [5, 5],
+    ],
+    [
+      [9, 5],
+      [21, 5],
+    ],
+    [
+      [3, 12],
+      [5, 12],
+    ],
+    [
+      [9, 12],
+      [21, 12],
+    ],
+    [
+      [3, 19],
+      [5, 19],
+    ],
+    [
+      [9, 19],
+      [21, 19],
+    ],
+  ],
   compass: [
     [
       [16, 7],

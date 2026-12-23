@@ -54,5 +54,11 @@ export function createPrivatePersistence(
         return committed;
       }),
   };
-  return { persistence, placeJournal };
+  // Only publish the removal after the private store confirms the write.
+  const deleteSavedHike = (id: string) =>
+    persist(async () => {
+      await store.commitPrivateSnapshot(repository.serializeSavedHikeDeletion(id));
+      repository.discardRecording(id);
+    });
+  return { persistence, placeJournal, deleteSavedHike };
 }

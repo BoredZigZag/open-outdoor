@@ -22,7 +22,7 @@ export function HikeDetails({
   const palette = usePalette();
   const recorded = recordedSeconds !== undefined;
   const chartColor = recorded ? palette.route : palette.accent;
-  const [metric, setMetric] = useState(false);
+  const [metric, setMetric] = useState(recorded);
   const [width, setWidth] = useState(300);
   const distance = (meters: number) =>
     `${(meters / (metric ? 1000 : 1609.344)).toFixed(1)} ${metric ? 'km' : 'mi'}`;
@@ -69,7 +69,7 @@ export function HikeDetails({
         }}
       >
         <Text accessibilityRole="header" style={{ fontFamily: 'Georgia', fontSize: 26 }}>
-          {recorded ? 'Captured hike' : 'Hike overview'}
+          {recorded ? 'Summary' : 'Hike overview'}
         </Text>
         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
           {[false, true].map((km) => (
@@ -264,7 +264,7 @@ export function HikeDetails({
       ) : (
         <Text>
           {recorded
-            ? 'Waiting for usable sensor elevations. Captured distance and path remain available.'
+            ? 'No elevation profile available.'
             : 'No complete elevation profile is available for this path. Import a GeoJSON route with elevations to show its profile.'}
         </Text>
       )}
@@ -278,7 +278,7 @@ export function HikeDetails({
         .
       </Text>
       <ProductButton
-        label={recorded ? 'Show captured path' : 'Show expected path'}
+        label={recorded ? 'Show full track' : 'Show expected path'}
         hint={
           recorded
             ? 'Fit your captured hike on the map'

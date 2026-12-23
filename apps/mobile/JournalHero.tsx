@@ -4,20 +4,22 @@ import { recordedHikeDisplay, storedHikeObservations } from '@open-outdoor/recor
 import type { MobileApplication } from './application';
 import { RecordedPathPreview, recordingTime } from './RecordingScreen';
 import { ProductText as Text } from './accessibility';
-import { ProductIcon, ProductDisclosure, usePalette } from './ProductComponents';
+import { ProductIcon, usePalette } from './ProductComponents';
 
 export function JournalHero({
   repository,
   activity,
-  newest,
+  showMap,
   disabled,
   onPress,
+  onDelete,
 }: {
   repository: MobileApplication['repository'];
   activity: { id: string; name: string; startedAt: string };
-  newest: boolean;
+  showMap: boolean;
   disabled: boolean;
   onPress: () => void;
+  onDelete: () => void;
 }) {
   const p = usePalette();
   const { id, name, startedAt } = activity;
@@ -26,50 +28,107 @@ export function JournalHero({
     if (!stored) return null;
     return recordedHikeDisplay(storedHikeObservations(stored), repository.latestRevisionFor(id));
   }, [repository, id]);
-  const date = new Date(startedAt).toLocaleDateString();
+  const start = new Date(startedAt);
+  const date = start.toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+  const startTime = start.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
   const distance = display?.route ? (display.route.distanceM / 1000).toFixed(1) + ' km' : '—';
   const time = recordingTime(display?.recordedSeconds ?? 0);
   const hasPath = !!display?.coordinates.length;
   const unavailable = disabled || !hasPath;
+  const expanded = showMap && hasPath;
   return (
-    <View style={{ gap: 6 }}>
+    <View
+      style={
+        expanded
+          ? {
+              backgroundColor: p.surface,
+              borderRadius: 23,
+              borderWidth: 1,
+              borderColor: p.rule,
+            }
+          : {
+              flexDirection: 'row',
+              alignItems: 'center',
+              borderBottomWidth: 1,
+              borderColor: p.rule,
+            }
+      }
+    >
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`${name}, ${date}, distance ${distance === '—' ? 'unknown' : distance}, time ${time}, ${hasPath ? 'View on map' : 'No recorded positions'}`}
+        accessibilityLabel={`${name}, ${start.toLocaleString()}, distance ${distance === '—' ? 'unknown' : distance}, time ${time}, ${hasPath ? 'View on map' : 'No recorded positions'}`}
         accessibilityState={{ disabled: unavailable }}
         disabled={unavailable}
         onPress={onPress}
         style={({ pressed }) => ({
-          backgroundColor: p.surface,
-          padding: 10,
-          borderRadius: 23,
-          borderColor: p.border,
-          borderWidth: p.background === '#000000' ? 2 : 1,
-          opacity: pressed || disabled ? 0.7 : 1,
+          flexDirection: expanded ? 'column' : 'row',
+          flex: expanded ? undefined : 1,
+          alignItems: expanded ? 'stretch' : 'center',
+          gap: 12,
+          paddingVertical: 12,
+          paddingHorizontal: expanded ? 10 : 0,
+          opacity: pressed || disabled ? 0.65 : 1,
         })}
       >
-        <RecordedPathPreview display={display} height={newest ? 166 : 134} embedded showMap />
-        <View style={{ padding: 8, gap: 6 }}>
-          <Text style={{ color: p.muted, fontSize: 14 }}>{date}</Text>
-          <Text style={{ fontFamily: 'Georgia', fontSize: newest ? 26 : 22 }}>{name}</Text>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>
-            <Text style={{ fontVariant: ['tabular-nums'] }}>
-              {distance} · {time}
-            </Text>
-            {hasPath ? (
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <ProductIcon name="map" color={p.accent} size={18} />
-                <Text style={{ fontWeight: '700', color: p.accent }}>View on map</Text>
-              </View>
-            ) : null}
+        {hasPath ? (
+          <View style={expanded ? undefined : { width: 68 }}>
+            <RecordedPathPreview
+              display={display}
+              height={expanded ? 166 : 68}
+              embedded
+              showMap={expanded}
+            />
           </View>
+        ) : null}
+        <View
+          style={{
+            flex: expanded ? undefined : 1,
+            paddingLeft: expanded ? 6 : 0,
+            paddingRight: expanded ? 52 : 0,
+            gap: 4,
+          }}
+        >
+          <Text style={{ color: p.muted, fontSize: 14 }}>
+            {name === 'Recorded hike' ? startTime : date}
+          </Text>
+          <Text style={{ fontFamily: 'Georgia', fontSize: 21 }}>
+            {name === 'Recorded hike' ? date : name}
+          </Text>
+          <Text
+            style={{
+              fontSize: 15,
+              fontVariant: ['tabular-nums'],
+              color: hasPath ? p.text : p.muted,
+            }}
+          >
+            {hasPath ? `${distance} · ${time}` : `No recorded positions · ${time}`}
+          </Text>
         </View>
       </Pressable>
-      {newest && hasPath ? (
-        <ProductDisclosure title="Path preview" icon="track">
-          <RecordedPathPreview display={display} height={280} showMap />
-        </ProductDisclosure>
-      ) : null}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Delete ${name}, ${start.toLocaleString()}`}
+        accessibilityHint="Ask for confirmation before deleting this saved hike"
+        accessibilityState={{ disabled }}
+        disabled={disabled}
+        onPress={onDelete}
+        style={({ pressed }) => ({
+          ...(expanded ? ({ position: 'absolute', right: 6, bottom: 22 } as const) : {}),
+          width: 52,
+          height: 52,
+          alignItems: 'center',
+          justifyContent: 'center',
+          borderRadius: 26,
+          backgroundColor: pressed ? p.selected : 'transparent',
+          opacity: disabled ? 0.5 : 1,
+        })}
+      >
+        <ProductIcon name="trash" color={p.muted} size={21} />
+      </Pressable>
     </View>
   );
 }
