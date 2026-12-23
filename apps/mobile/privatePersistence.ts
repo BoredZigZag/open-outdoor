@@ -60,5 +60,11 @@ export function createPrivatePersistence(
       await store.commitPrivateSnapshot(repository.serializeSavedHikeDeletion(id));
       repository.discardRecording(id);
     });
-  return { persistence, placeJournal, deleteSavedHike };
+  const renameSavedHike = (id: string, name: string) =>
+    persist(async () => {
+      const rename = repository.prepareSavedHikeRename(id, name);
+      await store.commitPrivateSnapshot(rename.json);
+      rename.apply();
+    });
+  return { persistence, placeJournal, deleteSavedHike, renameSavedHike };
 }

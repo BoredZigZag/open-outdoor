@@ -3,6 +3,7 @@ import { geodesicDistanceM } from '@open-outdoor/tracking';
 import {
   RouteFileError,
   exportGeoJson,
+  exportHikeTrack,
   importGeoJson,
   importGpx,
   privacyFirstExportOptions,
@@ -17,6 +18,61 @@ const gpx =
   '</trkseg></trk></gpx>';
 
 describe('WP-106 route import/export privacy', () => {
+  const sample = (sequence: number, lon: number, segment = 1) => ({
+    sequence,
+    coordinate: [lon, 0] as const,
+    segment,
+    recordedAt: new Date(sequence * 1000).toISOString(),
+    horizontalAccuracyM: 4,
+  });
+
+  it('exports the full track without timestamps and preserves gaps at pauses and rejected fixes', () => {
+    const points = Array.from({ length: 2200 }, (_, i) => sample(i + 1, i * 0.00001));
+    const track = [
+      ...points,
+      { ...sample(2201, 1), paused: true },
+      sample(2202, 2),
+      sample(2203, 2.01),
+      { ...sample(2204, 3), horizontalAccuracyM: 55 },
+      sample(2205, 4),
+      sample(2207, 5),
+      sample(2208, 6, 2),
+    ];
+    const file = exportHikeTrack(track, 'gpx', false);
+    expect(file.match(/<trkseg>/g)).toHaveLength(2);
+    expect(file.match(/<trkpt /g)).toHaveLength(2202);
+    expect(file.match(/<wpt /g)).toHaveLength(3);
+    expect(file).not.toMatch(/<time>|<name>|lon="[13]"/);
+    const { features } = JSON.parse(exportHikeTrack(track, 'geojson', false));
+    expect(features).toHaveLength(5);
+    expect(features[0].geometry.coordinates).toHaveLength(2200);
+    expect(features[1].geometry.coordinates).toEqual([
+      [2, 0],
+      [2.01, 0],
+    ]);
+    expect(features[2].geometry.type).toBe('Point');
+    expect(features[0].properties).toEqual({});
+  });
+
+  it('trims each end by recorded distance, never counting the jump between legs', () => {
+    const track = [
+      sample(1, 0),
+      sample(2, 0.0005),
+      sample(3, 1, 2),
+      sample(4, 1.01, 2),
+      sample(5, 2, 3),
+      sample(6, 2.0005, 3),
+    ];
+    const { features } = JSON.parse(exportHikeTrack(track, 'geojson'));
+    expect(features).toHaveLength(1);
+    const [a, b] = features[0].geometry.coordinates;
+    const firstLeg = geodesicDistanceM([0, 0], [0.0005, 0]);
+    expect(firstLeg + geodesicDistanceM([1, 0], a)).toBeCloseTo(200, 2);
+    expect(firstLeg + geodesicDistanceM([1.01, 0], b)).toBeCloseTo(200, 2);
+    expect(() => exportHikeTrack(track.slice(0, 2), 'gpx')).toThrow('too short');
+    expect(() => exportHikeTrack([], 'geojson', false)).toThrow('No recorded positions');
+  });
+
   it.each([NaN, Infinity, 0, -1, 1.5])('rejects invalid public parser limits %s', (limit) => {
     for (const limits of [{ maximumBytes: limit }, { maximumPoints: limit }]) {
       expect(() => importGpx(gpx, limits)).toThrow(RouteFileError);

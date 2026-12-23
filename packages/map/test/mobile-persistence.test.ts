@@ -71,6 +71,36 @@ it('deletes a saved hike with no fixes across app restarts and protects a pendin
   expect((await createMobileApplication()).repository.listFinishedHikes()).toEqual([]);
 });
 
+it('renames a finished hike durably without losing a queued journal edit or publishing failed writes', async () => {
+  const { repository, store, placeJournal, renameSavedHike } = setup();
+  const { id } = repository.createActivity({
+    id: 'test',
+    name: 'Initial',
+    lifecycle: 'recording',
+    mode: 'balanced',
+    startedAt: entry.updatedAt,
+    finishedAt: null,
+  });
+  await expect(renameSavedHike(id, 'New')).rejects.toThrow('Saved hike not found');
+  repository.updateActivityLifecycle(id, 'finished', entry.updatedAt);
+  for (const invalid of ['   ', 'a'.repeat(101), 'One\nTwo']) {
+    await expect(renameSavedHike(id, invalid)).rejects.toThrow('single line');
+  }
+  expect(store.commitPrivateSnapshot).not.toHaveBeenCalled();
+  store.commitPrivateSnapshot.mockRejectedValueOnce(new Error('Storage locked'));
+  await expect(renameSavedHike(id, 'New')).rejects.toThrow('Storage locked');
+  expect(repository.activityFor(id)?.name).toBe('Initial');
+  await Promise.all([
+    placeJournal.save(entry.featureId, () => entry),
+    renameSavedHike(id, '  Ridge loop  '),
+  ]);
+  const [json] = store.commitPrivateSnapshot.mock.calls.at(-1)! as unknown as [string];
+  const reopened = new InMemoryPrivateRepository(JSON.parse(json));
+  expect(reopened.activityFor(id)?.name).toBe('Ridge loop');
+  expect(reopened.placeJournalFor(entry.featureId)).toEqual(entry);
+  expect(reopened.exportSnapshot()).toEqual(repository.exportSnapshot());
+});
+
 it('deletes only a finished hike after commit, including samples, revisions and plan links', async () => {
   const { repository, persistence, store, placeJournal, deleteSavedHike } = setup();
   repository.createActivity({

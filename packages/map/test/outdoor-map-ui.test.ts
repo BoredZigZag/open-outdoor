@@ -764,6 +764,7 @@ it('provides the approved three quick controls on Explore', async () => {
 
 it('shows saved stats without a second recorder or unrelated planned controls', async () => {
   const onCloseSaved = vi.fn();
+  const onReviewSaved = vi.fn();
   const display = recordedHikeDisplay([
     {
       sequence: 1,
@@ -777,6 +778,7 @@ it('shows saved stats without a second recorder or unrelated planned controls', 
     capture: {
       ...props.capture,
       onCloseSaved,
+      onReviewSaved,
       view: { id: 'walk', name: 'Walk', state: 'saved', display },
     },
   };
@@ -789,6 +791,13 @@ it('shows saved stats without a second recorder or unrelated planned controls', 
   await act(async () => close.props.onPress());
   expect(onCloseSaved).toHaveBeenCalledOnce();
   await act(async () => row.props.onPress());
+  expect(onReviewSaved).toHaveBeenCalledWith('walk');
+  await act(async () =>
+    root.root
+      .findAllByType('icon-button')
+      .find((n) => n.props.label === 'Track profile and plan')!
+      .props.onPress(),
+  );
   const labels = root.root.findAllByType('button').map((n) => n.props.label);
   expect(labels).not.toContain('Start recording');
   expect(labels).not.toContain('Planned');

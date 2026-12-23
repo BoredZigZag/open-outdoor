@@ -105,6 +105,9 @@ public final class OpenOutdoorNativeSpikesModule: Module {
     }.runOnQueue(.main)
     AsyncFunction("cancelLaptopPairingQr") { self.laptopQrScanner.cancel() }.runOnQueue(.main)
 
+    AsyncFunction("shareHikeFile") { (format: String, payload: String, promise: Promise) in
+      OpenOutdoorHikeExport.share(format: format, payload: payload, promise: promise)
+    }.runOnQueue(.main)
     AsyncFunction("pickMapDataset") { (promise: Promise) in
       self.mapDatasetPicker.pick(promise: promise)
     }.runOnQueue(.main)

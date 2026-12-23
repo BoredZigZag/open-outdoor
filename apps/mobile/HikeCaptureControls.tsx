@@ -26,6 +26,7 @@ export interface HikeCaptureActions {
   readonly onRecover: () => Promise<void>;
   readonly onDiscard: () => void;
   readonly onCloseSaved: () => void;
+  readonly onReviewSaved: (id: string) => void;
 }
 export function HikeCaptureControls({
   capture,

@@ -38,7 +38,6 @@ export function JournalHero({
   const distance = display?.route ? (display.route.distanceM / 1000).toFixed(1) + ' km' : '—';
   const time = recordingTime(display?.recordedSeconds ?? 0);
   const hasPath = !!display?.coordinates.length;
-  const unavailable = disabled || !hasPath;
   const expanded = showMap && hasPath;
   return (
     <View
@@ -60,9 +59,9 @@ export function JournalHero({
     >
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`${name}, ${start.toLocaleString()}, distance ${distance === '—' ? 'unknown' : distance}, time ${time}, ${hasPath ? 'View on map' : 'No recorded positions'}`}
-        accessibilityState={{ disabled: unavailable }}
-        disabled={unavailable}
+        accessibilityLabel={`${name}, ${start.toLocaleString()}, distance ${distance === '—' ? 'unknown' : distance}, time ${time}, ${hasPath ? '' : 'No recorded positions, '}View hike summary`}
+        accessibilityState={{ disabled }}
+        disabled={disabled}
         onPress={onPress}
         style={({ pressed }) => ({
           flexDirection: expanded ? 'column' : 'row',

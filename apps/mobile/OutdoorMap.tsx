@@ -1804,15 +1804,26 @@ export function OutdoorMap({
                             : 'No usable GPS positions'
                       }
                       icon="track"
-                      onPress={() => setSheet('detail')}
+                      onPress={() =>
+                        captured.state === 'saved'
+                          ? capture.onReviewSaved(captured.id)
+                          : setSheet('detail')
+                      }
                     />
                   </View>
                   {captured.state === 'saved' ? (
-                    <ProductIconButton
-                      label="Close saved hike"
-                      icon="close"
-                      onPress={capture.onCloseSaved}
-                    />
+                    <>
+                      <ProductIconButton
+                        label="Track profile and plan"
+                        icon="explore"
+                        onPress={() => setSheet('detail')}
+                      />
+                      <ProductIconButton
+                        label="Close saved hike"
+                        icon="close"
+                        onPress={capture.onCloseSaved}
+                      />
+                    </>
                   ) : null}
                 </View>
               ) : (

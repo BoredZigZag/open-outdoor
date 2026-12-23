@@ -280,11 +280,35 @@ export class InMemoryPrivateRepository {
     };
   }
 
-  /** Stage the protected write without exposing a partial deletion to readers. */
-  serializeSavedHikeDeletion(activityId: string): string {
+  private finishedHike(activityId: string) {
     const activity = this.data.activities.find(({ id }) => id === activityId);
     if (activity?.lifecycle !== 'finished')
       throw new PrivateStorageError('ACTIVITY_NOT_FOUND', 'Saved hike not found');
+    return activity;
+  }
+
+  /** Keep immutable samples shared until the protected write succeeds. */
+  prepareSavedHikeRename(activityId: string, input: string) {
+    const activity = this.finishedHike(activityId);
+    const name = input.trim();
+    if (!name || name.length > 100 || /[\u0000-\u001f\u007f]/.test(name))
+      throw new PrivateStorageError(
+        'VALIDATION_FAILED',
+        'Use a single line of 1 to 100 characters.',
+      );
+    const updated = { ...activity, name };
+    return {
+      json: JSON.stringify({
+        ...this.data,
+        activities: this.data.activities.map((item) => (item === activity ? updated : item)),
+      }),
+      apply: () => this.replaceActivity(updated),
+    };
+  }
+
+  /** Stage the protected write without exposing a partial deletion to readers. */
+  serializeSavedHikeDeletion(activityId: string): string {
+    this.finishedHike(activityId);
     return JSON.stringify(this.withoutRecording(activityId));
   }
 

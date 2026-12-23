@@ -512,7 +512,7 @@ export function RecordingScreen({
 }
 
 // Pair only adjacent samples within one segment. A missing height or pause breaks the stroke.
-function ElevationStrip({ display }: { display: RecordedHikeDisplay | null }) {
+export function ElevationStrip({ display }: { display: RecordedHikeDisplay | null }) {
   const p = usePalette();
   const [width, setWidth] = useState(280);
   const route = display?.route;
