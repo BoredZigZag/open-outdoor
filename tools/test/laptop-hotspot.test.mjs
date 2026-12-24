@@ -199,6 +199,24 @@ test('server binds only the hotspot and releases listeners, signer and hotspot o
   ]);
 });
 
+test('build-pinned sharing uses the hotspot lifecycle without publishing a signing identity', async () => {
+  const fake = resources();
+  const createPackageServer = fake.dependencies.createPackageServer;
+  fake.dependencies.createPackageServer = (options) => {
+    assert.equal(options.signer, undefined);
+    return createPackageServer(options);
+  };
+  const messages = [];
+  const session = await startLaptopServer(
+    { port: 8765, buildPinned: true, onMessage: (message) => messages.push(message) },
+    fake.dependencies,
+  );
+  await session.close();
+  assert.match(messages.join('\n'), /Build-pinned mode/);
+  assert.doesNotMatch(messages.join('\n'), /Signing fingerprint/);
+  assert.deepEqual(fake.calls.slice(-2), ['hotspot closed', 'signer closed']);
+});
+
 test('the ownership lock remains held until asynchronous hotspot cleanup finishes', async () => {
   const fake = resources();
   let finishCleanup;

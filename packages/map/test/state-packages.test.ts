@@ -70,6 +70,19 @@ describe('state catalogs', () => {
     expect(JSON.stringify(result)).not.toContain('FeatureCollection');
     expect(result.selectionLayers).toContain('state-CA-poi');
   });
+  it('keeps public and private vector sources for the same state independently visible', () => {
+    const personal: InstalledStatePackage = {
+      ...state,
+      channel: 'private',
+      tilesUri: 'file:///protected/private/CA.pmtiles',
+    };
+    const both = statePackageMapStyle([state, personal]);
+    expect(both.sources['state-CA']?.url).toBe(`pmtiles://${state.tilesUri}`);
+    expect(both.sources['state-private-CA']?.url).toBe(`pmtiles://${personal.tilesUri}`);
+    expect(
+      Object.keys(statePackageMapStyle([state, { ...personal, visible: false }]).sources),
+    ).toEqual(['state-CA']);
+  });
   it('excludes hidden states and refuses network sources', () => {
     expect(statePackageMapStyle([{ ...state, visible: false }]).sources).toEqual({});
     expect(() =>

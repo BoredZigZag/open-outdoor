@@ -52,6 +52,15 @@ private enum LaptopEndpointTests {
       } catch { continue }
       throw failure("Unsafe endpoint accepted: \(address)")
     }
+    let privateAddress = "https://192.168.137.1:8765"
+    guard try OpenOutdoorLaptopEndpoint.url(privateAddress, privateCatalogs: true).absoluteString == privateAddress else {
+      throw failure("Private HTTPS endpoint was not preserved")
+    }
+    for address in ["http://192.168.137.1:8765", "https://198.51.100.20:8765", "https://[fd00::1]:8765"] {
+      guard (try? OpenOutdoorLaptopEndpoint.url(address, privateCatalogs: true)) == nil else {
+        throw failure("Invalid private endpoint accepted: \(address)")
+      }
+    }
     print("Native laptop endpoint validation passed.")
   }
 

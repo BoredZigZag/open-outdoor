@@ -23,7 +23,6 @@ import {
   Pressable,
   ScrollView,
   Share,
-  TextInput,
   View,
   useWindowDimensions,
 } from 'react-native';
@@ -54,7 +53,6 @@ import {
   outdoorDirectionsDestination,
   outdoorDirectionsUrl,
   outdoorMarkerDensityConfig,
-  searchOutdoorFeatureIndex,
   segmentedTrack,
   mergeStateSummaries,
   bundledFeaturesForStatePackages,
@@ -84,7 +82,6 @@ import {
   ProductButton,
   ProductCard,
   ProductDisclosure,
-  ProductIcon,
   ProductIconButton,
   ProductChoices,
   ProductRow,
@@ -92,14 +89,10 @@ import {
   usePalette,
 } from './ProductComponents';
 import { ProductSheet } from './ProductSheet';
-import {
-  describePlace,
-  PlaceHeading,
-  PlaceBookmark,
-  VisitorSummary,
-  AccessNotice,
-} from './PlacePresentation';
-import { FieldArt } from './FieldArt';
+import { PlaceHeading, PlaceBookmark, VisitorSummary, AccessNotice } from './PlacePresentation';
+import { MapChip } from './MapChip';
+import { PlaceSearchPanel, SearchFilters } from './PlaceSearchPanel';
+import { usePlaceSearch } from './usePlaceSearch';
 import { PlaceNote } from './PlaceNote';
 
 import worldOverviewAsset from '../../packages/map/src/assets/world-overview-z6.pmtiles';
@@ -162,13 +155,6 @@ const markerDensityOptions: readonly {
 
   { value: 'more', label: 'More markers' },
 ];
-
-const quickFilters = [
-  ['all', 'All'],
-  ['campsite', 'Campsites'],
-  ['wild_campsite', 'Wild'],
-  ['water', 'Water'],
-] as const;
 
 function MapZoomButton({
   label,
@@ -269,76 +255,6 @@ function PlaceKey({
 
       <Text style={{ color: palette.text, fontSize: 14 }}>{label}</Text>
     </View>
-  );
-}
-
-/** Keep a 52-point touch target around a smaller visible pill. The row scrolls at large text sizes. */
-function MapChip({
-  label,
-  hint,
-  selected,
-  menu,
-  layers,
-  onPress,
-}: {
-  label: string;
-  hint: string;
-  selected?: boolean;
-  menu?: boolean;
-  layers?: boolean;
-  onPress: () => void;
-}) {
-  const p = usePalette();
-  const [focused, setFocused] = useState(false);
-  const floating = menu || layers;
-  const color = selected ? p.onAccent : p.text;
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityHint={hint}
-      accessibilityState={{ selected }}
-      onPress={onPress}
-      onFocus={() => setFocused(true)}
-      onBlur={() => setFocused(false)}
-      style={{ minHeight: 52, minWidth: 52, justifyContent: 'center' }}
-    >
-      {({ pressed }) => (
-        <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 5,
-            borderRadius: 24,
-            minHeight: 34,
-            paddingHorizontal: floating ? 12 : 8,
-            paddingVertical: 4,
-            backgroundColor: selected ? p.accent : pressed ? p.selected : p.surface,
-            borderColor: focused
-              ? p.focus
-              : selected
-                ? p.accent
-                : p === palettes['high-contrast']
-                  ? p.border
-                  : p.rule,
-            borderWidth: focused ? 2 : 1,
-            ...(floating
-              ? {
-                  shadowColor: '#0b3026',
-                  shadowOpacity: 0.15,
-                  shadowRadius: 5,
-                  shadowOffset: { width: 0, height: 2 },
-                }
-              : {}),
-          }}
-        >
-          {layers ? <ProductIcon name="layers" color={color} size={17} /> : null}
-          <Text style={{ color, fontWeight: '600', fontSize: 14 }}>{label}</Text>
-          {menu ? <Text style={{ color, fontSize: 12 }}>▾</Text> : null}
-        </View>
-      )}
-    </Pressable>
   );
 }
 
@@ -530,13 +446,26 @@ export function OutdoorMap({
     () => ({ schemaVersion: 1, features: [...localById.values()] }),
     [localById],
   );
+  const [coordinatePin, setCoordinatePin] = useState<[number, number] | null>(null);
+  const search = usePlaceSearch(
+    visible && section === 'search',
+    query,
+    placeFilter,
+    (value) => {
+      setPlaceFilter(value);
+      setSelected(null);
+    },
+    state.camera.center,
+    localIndex.features,
+    statePackages.packages,
+  );
   const stateById = useMemo(() => {
     const entries = new Map(statePlaces.features.map((feature) => [feature.id, feature]));
-    for (const feature of statePackages.results) entries.set(feature.id, feature);
+    for (const feature of search.results) entries.set(feature.id, feature);
     if (statePackages.detail)
       entries.set(statePackages.detail.summary.id, statePackages.detail.summary);
     return entries;
-  }, [statePlaces.features, statePackages.results, statePackages.detail]);
+  }, [statePlaces.features, search.results, statePackages.detail]);
   function featureFor(id: unknown) {
     return typeof id === 'string' ? (stateById.get(id) ?? localById.get(id)) : undefined;
   }
@@ -793,12 +722,13 @@ export function OutdoorMap({
   ]);
 
   const setSelected = (feature: OutdoorFeatureSummary | null) => {
+    setCoordinatePin(null);
     selectionRequest.current++;
     if (!feature) {
       selectedState.current = null;
       statePackages.clearSelection();
     }
-    setSheet(null);
+    if (section !== 'search' || sheet !== 'places') setSheet(null);
     adapter.setSelectedFeature(feature?.id ?? null);
   };
 
@@ -875,21 +805,6 @@ export function OutdoorMap({
   const legendCategories: readonly IoverlanderCategory[] =
     placeFilter === 'all' ? ioverlanderCategoryDefinitions.map((d) => d.id) : [placeFilter];
 
-  const localResults = useMemo(
-    () =>
-      section === 'search' && visible
-        ? searchOutdoorFeatureIndex(localIndex, query, 30, placeFilter)
-        : [],
-    [section, visible, localIndex, query, placeFilter],
-  );
-  const results = useMemo(
-    () =>
-      section === 'search' && visible
-        ? mergeStateSummaries(localResults, statePackages.results).slice(0, 30)
-        : [],
-    [section, visible, localResults, statePackages.results],
-  );
-
   const track = useMemo(
     () => segmentedTrack(state.activeTrack, state.trackBreaks),
 
@@ -936,7 +851,11 @@ export function OutdoorMap({
     if (feature.id.startsWith('import:')) {
       selectedState.current = null;
       statePackages.clearSelection();
-    } else if (statePackages.ready) void statePackages.select(feature.id);
+    } else if (statePackages.ready)
+      void statePackages.select(
+        feature.id,
+        !!feature.state && feature.properties.origin === 'private-catalog',
+      );
     setSelected(feature);
 
     moveCameraTo(feature.bounds, 15);
@@ -1070,141 +989,28 @@ export function OutdoorMap({
 
   return (
     <View style={{ flex: 1 }}>
-      {section === 'search' ? (
-        <ScrollView
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{
-            paddingHorizontal: 22,
-            paddingTop: 8,
-            paddingBottom: 32,
-            gap: 16,
+      {section === 'search' && (
+        <PlaceSearchPanel
+          search={search}
+          query={query}
+          change={onQueryChange}
+          filters={() => setSheet('places')}
+          select={(feature) => {
+            select(feature);
+            onOpenExplore();
           }}
-        >
-          <View
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              backgroundColor: palette.surface,
-              borderWidth: 1,
-              borderColor: palette.border,
-              borderRadius: 28,
-            }}
-          >
-            <TextInput
-              accessibilityLabel="Search lands, trails, campsites and imported features"
-              placeholder="Find a place"
-              placeholderTextColor={palette.muted}
-              value={query}
-              onChangeText={onQueryChange}
-              style={{
-                color: palette.text,
-                flex: 1,
-                minHeight: 52,
-                paddingHorizontal: 14,
-                fontSize: 17,
-              }}
-            />
-            <ProductIconButton
-              icon="filter"
-              label="Filters"
-              selected={placeFilter !== 'all'}
-              onPress={() => setSheet('places')}
-            />
-          </View>
-          <ScrollView
-            horizontal
-            keyboardShouldPersistTaps="handled"
-            contentContainerStyle={{ gap: 4 }}
-            style={{ flexGrow: 0, marginVertical: -8 }}
-          >
-            {quickFilters.map(([value, label]) => (
-              <MapChip
-                key={value}
-                label={label}
-                hint="Filter the map and search results"
-                selected={placeFilter === value}
-                onPress={() => {
-                  setPlaceFilter(value);
-                  setSelected(null);
-                }}
-              />
-            ))}
-          </ScrollView>
-          {!quickFilters.some(([value]) => value === placeFilter) ? (
-            <Text style={{ color: palette.muted }}>
-              {placeFilterOptions.find((option) => option.value === placeFilter)?.label}
-            </Text>
-          ) : null}
-          {noCatalogs ? (
-            <View style={{ paddingVertical: 24, gap: 16 }}>
-              <Text>Add a map to search places.</Text>
-              <ProductButton
-                label="Add a map"
-                hint="Open Maps to install a state package or import private data"
-                primary
-                onPress={onOpenMaps}
-              />
-            </View>
-          ) : null}
-          {!query.trim() && !noCatalogs ? <FieldArt scene="dawn" height={180} /> : null}
-          {statePackages.searchFailed ? (
-            <View style={{ gap: 8 }}>
-              <Text accessibilityLiveRegion="polite">
-                Could not search installed state maps. Results may be incomplete.
-              </Text>
-              <ProductButton
-                label="Retry search"
-                hint="Search the installed state maps again"
-                onPress={statePackages.retrySearch}
-              />
-            </View>
-          ) : statePackages.searching ? (
-            <Text accessibilityLiveRegion="polite" style={{ color: palette.muted }}>
-              Searching installed maps…
-            </Text>
-          ) : query.trim() && !noCatalogs ? (
-            <Text accessibilityLiveRegion="polite" style={{ color: palette.muted, fontSize: 14 }}>
-              {results.length}
-              {results.length === 30 ? '+' : ''} results
-            </Text>
-          ) : null}
-          {results.map((feature) => {
-            const presentation = describePlace(feature.properties);
-            const origin = feature.properties.origin;
-            return (
-              <ProductRow
-                key={feature.id}
-                scene={presentation.scene}
-                title={feature.properties.name}
-                subtitle={`${presentation.label} · ${origin === 'private-catalog' ? 'Private' : origin === 'public-catalog' ? 'Public' : 'Origin unknown'}`}
-                icon={presentation.icon}
-                onPress={() => {
-                  select(feature);
-                  onOpenExplore();
-                }}
-              />
-            );
-          })}
-          {!noCatalogs &&
-          !statePackages.searching &&
-          !statePackages.searchFailed &&
-          query.trim() &&
-          results.length === 0 ? (
-            <View style={{ paddingVertical: 32, gap: 16 }}>
-              <Text style={{ fontSize: 23 }}>No matches</Text>
-              <Text>Try another name or category.</Text>
-              <ProductButton
-                label="Clear filters"
-                hint="Show all categories"
-                onPress={() => {
-                  setPlaceFilter('all');
-                  onQueryChange('');
-                }}
-              />
-            </View>
-          ) : null}
-        </ScrollView>
-      ) : null}
+          jump={([x, y]) => {
+            setSelected(null);
+            setCoordinatePin([x, y]);
+            moveCameraTo([x, y, x, y], 15);
+            onOpenExplore();
+          }}
+          add={onOpenMaps}
+          noCatalogs={noCatalogs}
+          viewport={viewport?.bounds}
+          style={baseMapStyle as unknown as StyleSpecification | null}
+        />
+      )}
       <View
         style={{ flex: 1, display: section === 'explore' ? 'flex' : 'none', overflow: 'hidden' }}
       >
@@ -1523,6 +1329,32 @@ export function OutdoorMap({
                 />
               </GeoJSONSource>
 
+              {coordinatePin && (
+                <GeoJSONSource
+                  id="search-coordinate"
+                  data={{
+                    type: 'FeatureCollection',
+                    features: [
+                      {
+                        type: 'Feature',
+                        properties: {},
+                        geometry: { type: 'Point', coordinates: coordinatePin },
+                      },
+                    ],
+                  }}
+                >
+                  <Layer
+                    id="coordinate-pin"
+                    type="circle"
+                    paint={{
+                      'circle-color': palette.route,
+                      'circle-radius': 9,
+                      'circle-stroke-color': palette.surface,
+                      'circle-stroke-width': 3,
+                    }}
+                  />
+                </GeoJSONSource>
+              )}
               <GeoJSONSource id="recorded-track" data={track}>
                 <Layer
                   id="recorded-casing"
@@ -1861,7 +1693,9 @@ export function OutdoorMap({
           sheet === 'note'
             ? 'Place note'
             : sheet === 'places'
-              ? 'Categories'
+              ? section === 'search'
+                ? 'Search filters'
+                : 'Categories'
               : sheet === 'density'
                 ? 'Marker detail'
                 : sheet === 'legend'
@@ -2238,16 +2072,16 @@ export function OutdoorMap({
             service={placeJournal}
           />
         ) : null}
-        {sheet === 'places' ? (
-          <ProductChoices
-            value={placeFilter}
-            options={placeFilterOptions}
-            onChange={(value) => {
-              setPlaceFilter(value);
-              setSelected(null);
-            }}
-          />
-        ) : null}
+        {sheet === 'places' &&
+          (section === 'search' ? (
+            <SearchFilters search={search} close={() => setSheet(null)} />
+          ) : (
+            <ProductChoices
+              value={placeFilter}
+              options={placeFilterOptions}
+              onChange={(value) => search.choose(value === 'all' ? [] : [value])}
+            />
+          ))}
         {sheet === 'density' ? (
           <ProductChoices
             value={markerDensity}

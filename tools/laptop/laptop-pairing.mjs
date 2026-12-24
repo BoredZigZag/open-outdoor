@@ -4,22 +4,32 @@ import { randomBytes } from 'node:crypto';
 import { networkInterfaces } from 'node:os';
 import { laptopAddress, literalHost } from './laptop-network.mjs';
 
-export function pairingPayload(address, pairingCode, signerFingerprint) {
+export function pairingPayload(address, pairingCode, signerFingerprint, anchorCertificate) {
   return JSON.stringify({
     type: 'open-outdoor-laptop',
-    version: signerFingerprint ? 2 : 1,
+    version: anchorCertificate ? 3 : signerFingerprint ? 2 : 1,
     address,
     pairingCode,
     ...(signerFingerprint ? { signerFingerprint } : {}),
+    ...(anchorCertificate ? { anchorCertificate } : {}),
   });
 }
 
-export async function pairingPage(address, pairingCode, signerFingerprint, hotspot) {
-  const svg = await QRCode.toString(pairingPayload(address, pairingCode, signerFingerprint), {
-    type: 'svg',
-    errorCorrectionLevel: 'M',
-    margin: 4,
-  });
+export async function pairingPage(
+  address,
+  pairingCode,
+  signerFingerprint,
+  hotspot,
+  anchorCertificate,
+) {
+  const svg = await QRCode.toString(
+    pairingPayload(address, pairingCode, signerFingerprint, anchorCertificate),
+    {
+      type: 'svg',
+      errorCorrectionLevel: 'M',
+      margin: 4,
+    },
+  );
   // A Windows hotspot name/password can contain markup; keep both laptop-local and escaped.
   const escape = (value) =>
     String(value).replace(
@@ -30,7 +40,10 @@ export async function pairingPage(address, pairingCode, signerFingerprint, hotsp
   const join = hotspot
     ? `<h2>1. Join the laptop hotspot</h2><p>On your phone, open Settings → Wi-Fi and join <strong>${escape(hotspot.networkName)}</strong>.</p><p>Wi-Fi password: <code>${escape(hotspot.passphrase)}</code></p><p>Keep the phone connected to this hotspot during pairing and downloads.</p><h2>2. Pair in Open Outdoor</h2>`
     : '<p>Join the laptop hotspot on your phone before pairing.</p>';
-  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Connect Open Outdoor</title><style>body{font:20px system-ui;max-width:560px;margin:40px auto;padding:20px;background:#fff;color:#152820}svg{width:100%;max-width:440px}code{overflow-wrap:anywhere}h1{font-size:30px}h2{font-size:24px}</style><main><h1>Connect your phone</h1>${join}<p>In Open Outdoor, choose Settings → Maps → Add a map → From laptop, then Scan QR code.</p>${svg.replace('<svg ', '<svg role="img" aria-label="Laptop pairing QR code" ')}<p>Laptop address: <code>${escape(address)}</code></p><p>Manual pairing code: <code>${escape(pairingCode)}</code></p>${signerFingerprint ? `<p>Signing fingerprint: <code>${escape(signerFingerprint)}</code></p><p>Approve this laptop for state updates only after comparing this fingerprint or scanning this page.</p>` : ''}<p>Keep the laptop server running. Closing the server expires this code. Downloads use local HTTP.</p></main></html>`;
+  const pairingDetails = anchorCertificate
+    ? '<p>This QR opens an encrypted session for private catalogs. Scan it from this laptop.</p>'
+    : `<p>Manual pairing code: <code>${escape(pairingCode)}</code></p>`;
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Connect Open Outdoor</title><style>body{font:20px system-ui;max-width:560px;margin:40px auto;padding:20px;background:#fff;color:#152820}svg{width:100%;max-width:440px}code{overflow-wrap:anywhere}h1{font-size:30px}h2{font-size:24px}</style><main><h1>Connect your phone</h1>${join}<p>In Open Outdoor, choose Settings → Maps → Add a map → From laptop, then Scan QR code.</p>${svg.replace('<svg ', '<svg role="img" aria-label="Laptop pairing QR code" ')}<p>Laptop address: <code>${escape(address)}</code></p>${pairingDetails}${signerFingerprint ? `<p>Signing fingerprint: <code>${escape(signerFingerprint)}</code></p><p>Approve this laptop for state updates only after comparing this fingerprint or scanning this page.</p>` : ''}<p>Keep the laptop server running. Closing the server expires this code. Downloads use local ${anchorCertificate ? 'HTTPS' : 'HTTP'}.</p></main></html>`;
 }
 
 export function canViewPairingPage(remoteAddress, localAddress, fetchSite) {

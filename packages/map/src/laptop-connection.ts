@@ -14,6 +14,7 @@ export interface LaptopStatePackage {
 
 export interface LaptopCatalog {
   readonly packages: readonly LaptopStatePackage[];
+  readonly channel?: 'private';
   readonly unsupportedCount: number;
   readonly blockedCount?: number;
   readonly signerFingerprint?: string;
@@ -62,6 +63,28 @@ export function validateLaptopConnection(
   };
 }
 
+export function validatePrivateLaptopConnection(
+  address: string,
+  pairingCode: string,
+  anchor: string,
+) {
+  const input = address.trim();
+  if (
+    !/^https:\/\/(?:10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[01])\.)/.test(input) ||
+    anchor.length < 128 ||
+    anchor.length > 768 ||
+    anchor.length % 4 !== 0 ||
+    !/^[A-Za-z0-9+/]+={0,2}$/.test(anchor)
+  )
+    throw new Error('Scan the private pairing QR code from the laptop on its Wi-Fi hotspot.');
+  const connection = validateLaptopConnection(input.replace(/^https:/, 'http:'), pairingCode);
+  return {
+    address: connection.address.replace(/^http:/, 'https:'),
+    pairingCode: connection.pairingCode,
+    anchorCertificate: anchor,
+  };
+}
+
 export interface DiscoveredLaptop {
   readonly name: string;
   readonly address: string;
@@ -73,11 +96,19 @@ export function parseLaptopPairingQr(raw: string) {
     const value = JSON.parse(raw);
     if (
       value.type !== 'open-outdoor-laptop' ||
-      (value.version !== 1 && value.version !== 2) ||
+      (value.version !== 1 && value.version !== 2 && value.version !== 3) ||
       typeof value.address !== 'string' ||
       typeof value.pairingCode !== 'string'
     )
       throw new Error();
+    if (value.version === 3) {
+      if (typeof value.anchorCertificate !== 'string') throw new Error();
+      return validatePrivateLaptopConnection(
+        value.address,
+        value.pairingCode,
+        value.anchorCertificate,
+      );
+    }
     if (
       value.version === 2 &&
       (typeof value.signerFingerprint !== 'string' ||

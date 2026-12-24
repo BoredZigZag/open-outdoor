@@ -17,7 +17,7 @@ import { useStatePackages } from '../../../apps/mobile/useStatePackages';
 let service: ReturnType<typeof useStatePackages>;
 const roots: ReturnType<typeof create>[] = [];
 function Harness() {
-  service = useStatePackages('');
+  service = useStatePackages();
   return null;
 }
 async function mount() {

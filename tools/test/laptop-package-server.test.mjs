@@ -6,8 +6,12 @@ import { join } from 'node:path';
 import { once } from 'node:events';
 import { test } from 'node:test';
 import { request } from 'node:http';
+import { Agent, get as getHttps } from 'node:https';
+import { duplexPair } from 'node:stream';
+import { connect as connectTls } from 'node:tls';
 import { createLaptopPackageServer } from '../laptop/laptop-package-server.mjs';
 import { isLaptopHost } from '../laptop/laptop-network.mjs';
+import { createPrivateLaptopTls } from '../laptop/laptop-private-tls.mjs';
 
 const token = 'a'.repeat(32); // Synthetic; never a real connection credential.
 const bytes = Buffer.from('Synthetic public package; not a real SQLite catalog.');
@@ -132,6 +136,8 @@ test('paired clients list verified public states and download identical bytes', 
   assert.equal(response.headers.get('cache-control'), 'no-store');
   assert.equal(response.headers.get('access-control-allow-origin'), null);
   const catalog = await response.json();
+  assert.equal(catalog.schemaVersion, 1);
+  assert.equal(catalog.signingKey, undefined);
   assert.deepEqual(catalog.packages, [
     {
       state: 'NY',
@@ -211,6 +217,21 @@ test('server rejects wrong codes, browser origins, rebinding hosts and writes', 
   );
 });
 
+test('multi-chunk downloads recheck even a partial final block and can retry after repair', async (t) => {
+  const data = Buffer.alloc(2 * 1024 * 1024 + 17, 0x71);
+  const root = await fixture(t, [pin('NY', data)]);
+  await stateFile(root, 'NY', data);
+  const { get } = await serve(t, root);
+  const damaged = Buffer.from(data);
+  damaged[damaged.length - 1] = 0;
+  await stateFile(root, 'NY', damaged);
+  assert.equal((await get('/v1/packages/NY')).status, 409);
+  await stateFile(root, 'NY', data);
+  const response = await get('/v1/packages/NY');
+  assert.equal(response.status, 200);
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), data);
+});
+
 test('changed packages cannot be served after catalog verification', async (t) => {
   const root = await fixture(t);
   await stateFile(root, 'NY');
@@ -250,4 +271,72 @@ test('public state folders cannot point outside the package root', async (t) => 
   const { availableStates, missingStates } = await createLaptopPackageServer({ root, token });
   assert.deepEqual(availableStates, []);
   assert.deepEqual(missingStates, ['NY']);
+});
+
+test('private catalog and package bytes require the same TLS session and a pairing code', async (t) => {
+  let privateTls;
+  try {
+    privateTls = await createPrivateLaptopTls('127.0.0.1');
+  } catch (error) {
+    if (error.message.startsWith('Private sharing requires OpenSSL 3'))
+      return t.skip(error.message);
+    throw error;
+  }
+  const root = await fixture(t);
+  const state = {
+    ...pin('NY'),
+    schemaVersion: 1,
+    channel: 'private',
+    classification: 'PRIVATE_USER',
+    tilesBytes: 256,
+    tilesSha256: 'b'.repeat(64),
+    generatedAt: '2026-10-01T00:00:00Z',
+  };
+  await writeFile(
+    join(root, 'loader-inventory.json'),
+    JSON.stringify({ schemaVersion: 1, channel: 'private', states: [state] }),
+  );
+  await stateFile(root, 'NY');
+  await assert.rejects(
+    createLaptopPackageServer({ root, token }),
+    /Invalid state package inventory/,
+  );
+  const { server } = await createLaptopPackageServer({ root, token, privateTls });
+  // Use the real TLS and HTTPS stacks without machine-specific TLS inspection on loopback.
+  server.prependListener('secureConnection', (socket) => {
+    Object.defineProperties(socket, {
+      localAddress: { value: '127.0.0.1' },
+      remoteAddress: { value: '127.0.0.1' },
+      localPort: { value: 8765 },
+    });
+  });
+  const base = 'https://127.0.0.1:8765';
+  const read = (path, authorization, ca = privateTls.ca) =>
+    new Promise((resolve, reject) => {
+      const agent = new Agent({ keepAlive: false });
+      agent.createConnection = (options) => {
+        const [local, peer] = duplexPair();
+        server.emit('connection', peer);
+        return connectTls({ ...options, socket: local, ca });
+      };
+      const headers = authorization ? { Authorization: `Bearer ${authorization}` } : {};
+      const outgoing = getHttps(base + path, { agent, headers }, (response) => {
+        const chunks = [];
+        response.on('data', (value) => chunks.push(value));
+        response.on('end', () =>
+          resolve({ status: response.statusCode, body: Buffer.concat(chunks) }),
+        );
+        response.on('error', reject);
+      });
+      outgoing.once('close', () => agent.destroy());
+      outgoing.on('error', reject);
+    });
+  await assert.rejects(read('/v1/catalog', token, []));
+  assert.equal((await read('/v1/catalog')).status, 401);
+  assert.equal((await read('/v1/packages/NY')).status, 401);
+  const catalog = JSON.parse((await read('/v1/catalog', token)).body);
+  assert.equal(catalog.schemaVersion, 3);
+  assert.equal(catalog.channel, 'private');
+  assert.equal(catalog.packages[0].tilesSha256, state.tilesSha256);
+  assert.deepEqual((await read('/v1/packages/NY', token)).body, bytes);
 });

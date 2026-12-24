@@ -12,9 +12,15 @@ import {
 } from '../laptop/laptop-network.mjs';
 
 // All IPv4/IPv6 addresses and interface scopes below are synthetic test fixtures.
-test('startup accepts only a port; the managed hotspot chooses the address', () => {
+test('startup accepts a port and catalog mode while the hotspot chooses the address', () => {
   assert.deepEqual(laptopServerOptions([]), { port: 8765 });
   assert.deepEqual(laptopServerOptions(['--port', '9000']), { port: 9000 });
+  assert.deepEqual(laptopServerOptions(['--build-pinned']), { port: 8765, buildPinned: true });
+  assert.deepEqual(laptopServerOptions(['--port', '9000', '--build-pinned']), {
+    port: 9000,
+    buildPinned: true,
+  });
+  assert.throws(() => laptopServerOptions(['--build-pinned', '--build-pinned']));
   assert.throws(() => laptopServerOptions(['--host', '192.168.1.20']), /hotspot automatically/);
 });
 

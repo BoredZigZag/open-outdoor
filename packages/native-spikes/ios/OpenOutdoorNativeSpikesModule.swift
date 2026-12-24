@@ -13,10 +13,19 @@ public final class OpenOutdoorNativeSpikesModule: Module {
   private lazy var privateStore = try? OpenOutdoorStorageCoordinatorSpike()
   private lazy var mapDatasetPicker = OpenOutdoorMapDatasetPicker()
   private let mapDatasetQueue = DispatchQueue(label: "org.openoutdoor.map-datasets")
-  private let statePackageStore = OpenOutdoorStatePackages()
+  private lazy var statePackageStore: OpenOutdoorStatePackages = {
+    let store = OpenOutdoorStatePackages()
+    store.otherStorage = { [weak self] in try self?.privateStatePackageStore.referenceStorage() ?? (active: 0, rollback: 0) }
+    return store
+  }()
+  private lazy var privateStatePackageStore: OpenOutdoorStatePackages = {
+    let store = OpenOutdoorStatePackages(privateCatalogs: true)
+    store.otherStorage = { [weak self] in try self?.statePackageStore.referenceStorage() ?? (active: 0, rollback: 0) }
+    return store
+  }()
   private let statePackageQueue = DispatchQueue(label: "org.openoutdoor.state-packages")
   private lazy var statePackagePicker = OpenOutdoorStatePackagePicker(store: statePackageStore, queue: statePackageQueue)
-  private lazy var laptopPackages = OpenOutdoorLaptopPackages(store: statePackageStore, queue: statePackageQueue)
+  private lazy var laptopPackages = OpenOutdoorLaptopPackages(store: statePackageStore, privateStore: privateStatePackageStore, queue: statePackageQueue)
   private lazy var laptopDiscovery = OpenOutdoorLaptopDiscovery()
   private lazy var laptopQrScanner = OpenOutdoorLaptopQrScanner()
 #if DEBUG || OPEN_OUTDOOR_PHASE0_DIAGNOSTICS
@@ -49,26 +58,67 @@ public final class OpenOutdoorNativeSpikesModule: Module {
     AsyncFunction("loadStatePackages") { (registry: String) -> String in
       try self.statePackageStore.load(registry)
     }.runOnQueue(statePackageQueue)
+    AsyncFunction("loadPrivateStatePackages") { () -> String in
+      try self.privateStatePackageStore.load("[]")
+    }.runOnQueue(statePackageQueue)
     AsyncFunction("pickStatePackage") { (promise: Promise) in
       self.statePackagePicker.pick(promise)
     }.runOnQueue(.main)
     AsyncFunction("changeStatePackage") { (state: String, action: String) -> String in
       try self.statePackageStore.change(state, action)
     }.runOnQueue(statePackageQueue)
-    AsyncFunction("searchStatePackages") { (query: String, filter: String) -> String in
-      try self.statePackageStore.search(query, category: filter)
+    AsyncFunction("changePrivateStatePackage") { (state: String, action: String) -> String in
+      try self.privateStatePackageStore.change(state, action)
     }.runOnQueue(statePackageQueue)
+    AsyncFunction("searchStatePackages") { (query: String, filter: String) -> String in
+      let standard = try self.statePackageStore.search(query, category: filter)
+      let personal = try self.privateStatePackageStore.search(query, category: filter)
+      let entries = try [standard, personal].flatMap {
+        try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [[String: Any]] ?? []
+      }
+      var seen = Set<String>()
+      let matches = entries.filter { item in
+        guard let id = item["id"] as? String else { return false }
+        return seen.insert(id).inserted
+      }.prefix(60)
+      return String(decoding: try JSONSerialization.data(withJSONObject: Array(matches)), as: UTF8.self)
+    }.runOnQueue(statePackageQueue)
+    AsyncFunction("searchPlaces") { (payload: String) -> String in
+      try OpenOutdoorStatePackages.searchPlaces(payload, stores: [self.statePackageStore, self.privateStatePackageStore])
+    }.runOnQueue(statePackageQueue)
+    AsyncFunction("privateStatePackageDetail") { (id: String) -> String? in
+      try self.privateStatePackageStore.detail(id)
+    }.runOnQueue(statePackageQueue)
+    AsyncFunction("recentSearches") { () -> String in
+      try OpenOutdoorSearchHistory.read()
+    }.runOnQueue(mapDatasetQueue)
+    AsyncFunction("saveRecentSearches") { (payload: String) in
+      try OpenOutdoorSearchHistory.save(payload)
+    }.runOnQueue(mapDatasetQueue)
     AsyncFunction("statePackageDetail") { (id: String) -> String? in
-      try self.statePackageStore.detail(id)
+      try self.statePackageStore.detail(id) ?? self.privateStatePackageStore.detail(id)
     }.runOnQueue(statePackageQueue)
     AsyncFunction("statePackagePlaces") { (bounds: [Double]) -> String in
-      try self.statePackageStore.places(bounds)
+      let sources = try [self.statePackageStore.places(bounds), self.privateStatePackageStore.places(bounds)].map {
+        try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] ?? [:]
+      }
+      var seen = Set<String>()
+      let features = sources.flatMap { $0["features"] as? [[String: Any]] ?? [] }.filter { item in
+        guard let id = item["id"] as? String else { return false }
+        return seen.insert(id).inserted
+      }
+      let result: [String: Any] = ["features": Array(features.prefix(2000)),
+        "limited": features.count > 2000 || sources.contains { $0["limited"] as? Bool == true }]
+      return String(decoding: try JSONSerialization.data(withJSONObject: result), as: UTF8.self)
     }.runOnQueue(statePackageQueue)
     AsyncFunction("connectLaptopPackages") { (address: String, code: String, promise: Promise) in
       self.laptopPackages.connect(address, code: code, promise: promise)
     }.runOnQueue(statePackageQueue)
     AsyncFunction("connectLaptopUpdates") { (address: String, code: String, fingerprint: String, promise: Promise) in
       self.laptopPackages.connect(address, code: code, fingerprint: fingerprint, promise: promise)
+    }.runOnQueue(statePackageQueue)
+    AsyncFunction("connectPrivateLaptopPackages") { (address: String, code: String, certificate: String, promise: Promise) in
+      self.laptopPackages.connect(address, code: code, privateCertificate: certificate, promise: promise)
     }.runOnQueue(statePackageQueue)
     AsyncFunction("approveLaptopUpdates") { (promise: Promise) in self.laptopPackages.approveSigner(promise) }.runOnQueue(statePackageQueue)
     AsyncFunction("revokeLaptopUpdates") { (promise: Promise) in self.laptopPackages.revokeSigner(promise) }.runOnQueue(statePackageQueue)

@@ -9,8 +9,14 @@ import { nativeSpikes } from './nativeSpikes';
 
 export function useLaptopPairing(
   enabled: boolean,
-  connect: (address: string, code: string, signerFingerprint?: string) => Promise<boolean>,
+  connect: (
+    address: string,
+    code: string,
+    signerFingerprint?: string,
+    anchorCertificate?: string,
+  ) => Promise<boolean>,
   onAddress: (address: string) => void,
+  discoverNearby = true,
 ) {
   const [laptops, setLaptops] = useState<readonly DiscoveredLaptop[]>([]);
   const [discovering, setDiscovering] = useState(false);
@@ -73,7 +79,16 @@ export function useLaptopPairing(
       const pair = parseLaptopPairingQr(raw);
       callbacks.current.onAddress(pair.address);
       setStatus('');
-      await callbacks.current.connect(pair.address, pair.pairingCode, pair.signerFingerprint);
+      if ('anchorCertificate' in pair) {
+        await callbacks.current.connect(
+          pair.address,
+          pair.pairingCode,
+          undefined,
+          pair.anchorCertificate,
+        );
+      } else {
+        await callbacks.current.connect(pair.address, pair.pairingCode, pair.signerFingerprint);
+      }
     } catch (error) {
       if (request === generation.current && active.current)
         setStatus(
@@ -93,9 +108,9 @@ export function useLaptopPairing(
     setScanning(false);
     setLaptops([]);
     setStatus('');
-    if (enabled && available) void discover();
+    if (enabled && available && discoverNearby) void discover();
     return stop;
-  }, [enabled, available, discover, stop]);
+  }, [enabled, available, discover, stop, discoverNearby]);
   useEffect(() => {
     const listener = AppState.addEventListener('change', (state) => {
       // Permission dialogs make iOS inactive; only real backgrounding cancels pairing.

@@ -5,6 +5,7 @@ export * from './regional-basemap';
 export * from './offline-explore';
 export * from './field-readiness';
 export * from './laptop-connection';
+export * from './place-search';
 
 export interface MapCamera {
   readonly center: Coordinate;
