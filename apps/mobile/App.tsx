@@ -41,7 +41,7 @@ import type { OutdoorPlaceFilter } from '@open-outdoor/map';
 
 import type { HikeCaptureState, HikeCaptureView } from './HikeCaptureControls';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   Alert,
@@ -169,9 +169,10 @@ function AppContent({
   const [mode, setMode] = useState<NativeTrackingMode>('balanced');
 
   const [section, setSection] = useState<AppSection>('explore');
-  useEffect(() => {
+  const scrollToTop = useCallback(() => {
     scroll.current?.scrollTo({ y: 0, animated: false });
-  }, [settingsOpen, settingsPage, section, libraryPage]);
+  }, []);
+  useEffect(scrollToTop, [scrollToTop, settingsOpen, settingsPage, section, libraryPage]);
 
   const [recorderState, setRecorderState] = useState<HikeCaptureState>('idle');
 
@@ -996,6 +997,7 @@ function AppContent({
                 imports={importedDatasets}
                 statePackages={statePackages}
                 onShowCoverage={showCoverage}
+                onScrollToTop={scrollToTop}
                 onBack={() => setSettingsPage('index')}
               />
             ) : !settingsOpen && section === 'track' ? null : (

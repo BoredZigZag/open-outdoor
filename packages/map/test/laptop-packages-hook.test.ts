@@ -1,6 +1,7 @@
 import { act, create } from 'react-test-renderer';
 import { createElement } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import registry from '../src/assets/state-packages/US/loader-inventory.json';
 
 const native = vi.hoisted(() => ({
   statePackagesAvailable: true,
@@ -54,6 +55,8 @@ vi.mock('../../../apps/mobile/accessibility', () => ({
 }));
 vi.mock('../../../apps/mobile/ProductComponents', () => ({
   ProductButton: (props: { label: string }) => createElement('button', props, props.label),
+  ProductRow: (props: { title: string }) =>
+    createElement('button', { ...props, label: props.title }, props.title),
   usePalette: () => ({ text: '#111', muted: '#555', border: '#ccc', surface: '#fff' }),
 }));
 import { useStatePackages } from '../../../apps/mobile/useStatePackages';
@@ -122,7 +125,8 @@ it('connects with normalized credentials and marks incompatible package versions
   });
   expect(native.connectLaptopPackages).toHaveBeenCalledWith(address, code);
   expect(service.laptopCatalog?.packages).toEqual([pin]);
-  expect(service.laptopStatus).toContain('1 states require a different app build');
+  await openPanel();
+  expect(JSON.stringify(tree!.toJSON())).toContain('incompatible with this app build');
   expect(service.busy).toBe(false);
   await act(async () => {
     await service.disconnectLaptop();
@@ -142,7 +146,7 @@ it('rejects unsafe addresses without requesting native network access', async ()
 
 it('blocks overlapping installs, polls bounded progress, and releases busy state after failure', async () => {
   vi.useFakeTimers();
-  await mount();
+  await connectWith([update]);
   const transfer = deferred<string>();
   native.downloadLaptopPackage.mockReturnValueOnce(transfer.promise);
   native.laptopPackageProgress.mockResolvedValue(
@@ -176,7 +180,7 @@ it('blocks overlapping installs, polls bounded progress, and releases busy state
 });
 
 it('cancels a download and keeps previously installed state metadata', async () => {
-  await mount();
+  await connectWith([update]);
   const transfer = deferred<string>();
   native.downloadLaptopPackage.mockReturnValueOnce(transfer.promise);
   native.cancelLaptopPackage.mockImplementationOnce(async () =>
@@ -269,6 +273,150 @@ function button(label: string) {
 async function openPanel() {
   await act(async () => button('Connect to laptop').props.onPress());
 }
+
+const update = { ...pin, sha256: 'b'.repeat(64) };
+const second = {
+  ...pin,
+  name: 'Synthetic Oregon',
+  state: 'OR',
+  sha256: 'c'.repeat(64),
+  bytes: 3145728,
+};
+const third = { ...pin, name: 'Synthetic Maine', state: 'ME', sha256: 'd'.repeat(64) };
+async function connectWith(packages: (typeof pin & { requiresTrust?: boolean })[]) {
+  native.connectLaptopPackages.mockResolvedValueOnce(
+    JSON.stringify({ packages, unsupportedCount: 0 }),
+  );
+  await mount();
+  await openPanel();
+  await act(async () => {
+    await service.connectLaptop(address, code);
+  });
+}
+
+it('queues eligible public packages with one tap, counts bytes, and keeps trust and installed states intact', async () => {
+  vi.useFakeTimers();
+  const locked = { ...pin, state: 'CA', sha256: 'e'.repeat(64), requiresTrust: true };
+  native.loadStatePackages.mockResolvedValueOnce(
+    JSON.stringify([
+      ...installed,
+      { ...third, visible: false },
+      { ...second, integrityError: true },
+    ]),
+  );
+  await connectWith([update, second, third, locked]);
+  const firstTransfer = deferred<string>();
+  const nextTransfer = deferred<string>();
+  native.downloadLaptopPackage
+    .mockReturnValueOnce(firstTransfer.promise)
+    .mockReturnValueOnce(nextTransfer.promise);
+  native.laptopPackageProgress.mockResolvedValue(
+    JSON.stringify({ phase: 'downloading', receivedBytes: 1572864, totalBytes: second.bytes }),
+  );
+  const start = button('Download all');
+  expect(start.props.primary).toBe(true);
+  expect(button('Reinstall Synthetic Oregon').props.disabled).toBe(false);
+  expect(JSON.stringify(tree!.toJSON())).toContain('4.0 MiB');
+  expect(JSON.stringify(tree!.toJSON())).toContain('awaiting trust');
+  let run!: Promise<void>;
+  await act(async () => {
+    run = start.props.onPress();
+    await start.props.onPress();
+    await service.installFromLaptop('OR');
+    await service.install();
+  });
+  expect(native.downloadLaptopPackage.mock.calls).toEqual([['NY']]);
+  expect(native.pickStatePackage).not.toHaveBeenCalled();
+  await act(async () => firstTransfer.resolve(JSON.stringify([update, third])));
+  expect(native.downloadLaptopPackage.mock.calls).toEqual([['NY'], ['OR']]);
+  expect(service.busy).toBe(true);
+  expect(service.packages[0]!.sha256).toBe(update.sha256);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+  expect(
+    tree!.root.findByProps({ accessibilityRole: 'progressbar' }).props.accessibilityValue.now,
+  ).toBe(62);
+  expect(JSON.stringify(tree!.toJSON())).toContain('2 of 2 · Synthetic Oregon');
+  await act(async () => {
+    nextTransfer.resolve(JSON.stringify([update, second, third]));
+    await run;
+  });
+  expect(service.laptopStatus).toContain('2 packages ready offline');
+  expect(service.busy).toBe(false);
+  expect(button('Download all')).toBeUndefined();
+  await service.installAllFromLaptop();
+  expect(native.downloadLaptopPackage).toHaveBeenCalledTimes(2);
+  expect(native.approveLaptopUpdates).not.toHaveBeenCalled();
+});
+
+it('downloads the entire public inventory once and folds current states out of the way', async () => {
+  native.loadStatePackages.mockResolvedValueOnce('[]');
+  const { states } = registry;
+  await connectWith(states);
+  let completed = 0;
+  native.downloadLaptopPackage.mockImplementation(async () =>
+    JSON.stringify(states.slice(0, ++completed)),
+  );
+  await act(async () => button('Download all').props.onPress());
+  expect(native.downloadLaptopPackage.mock.calls).toEqual(states.map(({ state }) => [state]));
+  expect(service.packages).toHaveLength(states.length);
+  expect(button('Download all')).toBeUndefined();
+  const first = `${states[0]!.name} installed`;
+  expect(button(first)).toBeUndefined();
+  await act(async () => button(`Up to date (${states.length})`).props.onPress());
+  expect(button(first).props.disabled).toBe(true);
+});
+
+it('stops on failure and retries only the remaining packages', async () => {
+  await connectWith([
+    pin,
+    second,
+    third,
+    { ...pin, state: 'VT', name: 'Synthetic Vermont', sha256: 'f'.repeat(64) },
+  ]);
+  native.downloadLaptopPackage
+    .mockResolvedValueOnce(JSON.stringify([...installed, second]))
+    .mockRejectedValueOnce(new Error('Not enough free space'));
+  await act(async () => button('Download all').props.onPress());
+  expect(service.laptopStatus).toContain('Synthetic Maine');
+  expect(service.laptopStatus).toContain('Not enough free space');
+  expect(service.laptopStatus).toContain('1 of 3 installed');
+  expect(service.packages).toEqual([...installed, second]);
+  expect(native.downloadLaptopPackage.mock.calls).toEqual([['OR'], ['ME']]);
+  native.downloadLaptopPackage
+    .mockResolvedValueOnce(JSON.stringify([...installed, second, third]))
+    .mockResolvedValueOnce(JSON.stringify(service.laptopCatalog!.packages));
+  await act(async () => button('Download all').props.onPress());
+  expect(native.downloadLaptopPackage.mock.calls).toEqual([['OR'], ['ME'], ['ME'], ['VT']]);
+  expect(button('Download all')).toBeUndefined();
+  expect(JSON.stringify(tree!.toJSON())).toContain('All available packages up to date');
+});
+
+it.each(['cancel', 'background', 'disconnect'])(
+  'stops before the next state on %s even if activation finishes late',
+  async (action) => {
+    await connectWith([second, third]);
+    const transfer = deferred<string>();
+    native.downloadLaptopPackage.mockReturnValueOnce(transfer.promise);
+    let run!: Promise<void>;
+    await act(async () => {
+      run = button('Download all').props.onPress();
+    });
+    await act(async () => {
+      if (action === 'cancel') await button('Cancel transfer').props.onPress();
+      else if (action === 'disconnect') await service.disconnectLaptop();
+      else app.listeners.forEach((listener) => listener('background'));
+      transfer.resolve(JSON.stringify([...installed, second]));
+      await run;
+    });
+    expect(service.packages).toEqual([...installed, second]);
+    expect(native.downloadLaptopPackage.mock.calls).toEqual([['OR']]);
+    expect(service.laptopStatus).toContain(action === 'cancel' ? 'cancelled' : 'disconnected');
+    expect(service.laptopBusy).toBe(false);
+    expect(service.download).toBeNull();
+  },
+);
 
 it('automatically discovers on opening, fills a selected address, and ignores late results after close', async () => {
   const discovery = deferred<string>();
@@ -398,6 +546,7 @@ it('passes the independently scanned signing fingerprint and requires explicit t
   expect(native.connectLaptopUpdates).toHaveBeenCalledWith(address, code, fingerprint);
   expect(native.approveLaptopUpdates).not.toHaveBeenCalled();
   expect(button('Update Synthetic New York').props.disabled).toBe(true);
+  expect(button('Download all')).toBeUndefined();
   native.approveLaptopUpdates.mockResolvedValueOnce(
     JSON.stringify({
       ...candidate,
@@ -408,7 +557,8 @@ it('passes the independently scanned signing fingerprint and requires explicit t
   await act(async () => button('Trust updates').props.onPress());
   expect(native.approveLaptopUpdates).toHaveBeenCalledTimes(1);
   expect(button('Update Synthetic New York').props.disabled).toBe(false);
-  expect(button('Check for updates').props.primary).toBe(true);
+  expect(button('Download all').props.primary).toBe(true);
+  expect(button('Check for updates').props.primary).toBe(false);
   const labels = tree!.root.findAllByType('button').map((node) => node.props.label);
   expect(labels.indexOf('Check for updates')).toBeLessThan(
     labels.indexOf('Update Synthetic New York'),
@@ -416,6 +566,8 @@ it('passes the independently scanned signing fingerprint and requires explicit t
   for (const action of ['Disconnect', 'Revoke trust'])
     expect(labels.indexOf(action)).toBeGreaterThan(labels.indexOf('Update Synthetic New York'));
 
+  expect(JSON.stringify(tree!.toJSON())).not.toContain('Available snapshot');
+  await act(async () => button('Snapshot details').props.onPress());
   expect(
     tree!.root
       .findAllByType('text')
@@ -455,7 +607,9 @@ it('manual pairing cannot enroll an API-provided key without a compared fingerpr
   ).toBe(false);
   const refresh = deferred<string>();
   native.refreshLaptopPackages.mockReturnValueOnce(refresh.promise);
-  await act(async () => button('Check for updates').props.onPress());
+  await act(async () => {
+    void button('Check for updates').props.onPress();
+  });
   await act(async () => app.listeners.forEach((listener) => listener('background')));
   await act(async () => refresh.resolve(JSON.stringify(candidate)));
   expect(service.laptopCatalog).toBeNull();

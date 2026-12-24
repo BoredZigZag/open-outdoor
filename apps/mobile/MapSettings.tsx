@@ -1,5 +1,5 @@
 import { FieldArt } from './FieldArt';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, Switch, View, Image } from 'react-native';
 import { ProductText as Text } from './accessibility';
 import {
@@ -92,16 +92,24 @@ export function MapSettings({
   statePackages,
   onShowCoverage,
   onBack,
+  onScrollToTop,
 }: {
   imports: ImportedMapDatasetsService;
   statePackages: StatePackagesService;
   onShowCoverage: (bounds: [number, number, number, number]) => void;
   onBack?: () => void;
+  onScrollToTop?: () => void;
 }) {
   const p = usePalette();
   const [page, setPage] = useState<
-    'index' | 'bundled' | 'public' | 'private' | 'add' | 'import' | 'laptop'
+    'index' | 'bundled' | 'public' | 'private' | 'add' | 'import' | 'laptop' | 'downloads'
   >('index');
+  const laptopOpen = page === 'downloads' || page === 'laptop';
+  const connected = !!statePackages.laptopCatalog;
+  const downloading = !!statePackages.download;
+  useEffect(() => {
+    onScrollToTop?.();
+  }, [page, connected, downloading, onScrollToTop]);
   const [selectedId, setSelectedId] = useState('');
   const [draft, setDraft] = useState<ImportedMapDataset | null>(null);
   const [addAction, setAddAction] = useState<'files' | 'geojson' | null>(null);
@@ -119,7 +127,8 @@ export function MapSettings({
               bundled: 'Bundled maps',
               add: 'Add a map',
               import: 'Review import',
-              laptop: 'Connect to laptop',
+              laptop: connected ? 'Public packages' : 'Connect to laptop',
+              downloads: connected ? 'Public packages' : 'Connect to laptop',
             }[page];
   const remove = (name: string, run: () => Promise<unknown>) =>
     Alert.alert(`Remove ${name}?`, 'Your notes and recordings will be kept.', [
@@ -172,13 +181,13 @@ export function MapSettings({
         scene={
           page === 'private' || page === 'import'
             ? 'camp'
-            : page === 'laptop' || page === 'add'
+            : laptopOpen || page === 'add'
               ? 'alpine'
               : page === 'public'
                 ? 'dawn'
                 : 'forest'
         }
-        height={page === 'index' ? 116 : 144}
+        height={laptopOpen && connected ? 72 : page === 'index' ? 116 : 144}
       />
       {page === 'index' ? (
         <>
@@ -190,6 +199,14 @@ export function MapSettings({
             onPress={() => setPage('bundled')}
           />
           {group('Public packages')}
+          {statePackages.laptopAvailable && (
+            <ProductRow
+              icon="layers"
+              title="Download public packages"
+              subtitle="Get all states or choose individual maps from your laptop"
+              onPress={() => setPage('downloads')}
+            />
+          )}
           {statePackages.ready && !statePackages.packages.length ? (
             <Text style={{ color: p.muted }}>No public packages</Text>
           ) : null}
@@ -492,7 +509,7 @@ export function MapSettings({
           <Text accessibilityLiveRegion="polite">{imports.status}</Text>
         </>
       ) : null}
-      {page === 'laptop' ? <LaptopPackages service={statePackages} embedded /> : null}
+      {laptopOpen ? <LaptopPackages service={statePackages} embedded /> : null}
     </View>
   );
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { laptopTransferMessage, validateLaptopConnection } from '@open-outdoor/map';
 import type {
@@ -6,6 +6,7 @@ import type {
   OutdoorFeature,
   OutdoorFeatureSummary,
   LaptopCatalog,
+  LaptopStatePackage,
   LaptopTransferProgress,
   OutdoorPlaceFilter,
 } from '@open-outdoor/map';
@@ -18,6 +19,14 @@ interface StateDetail {
   readonly geometryLimited: boolean;
 }
 const emptyResults: OutdoorFeatureSummary[] = [];
+
+interface LaptopDownload {
+  readonly entry: LaptopStatePackage;
+  readonly position: number;
+  readonly count: number;
+  readonly completedBytes: number;
+  readonly totalBytes: number;
+}
 
 export function useStatePackages(rawQuery: string, filter: OutdoorPlaceFilter = 'all') {
   const [packages, setPackages] = useState<InstalledStatePackage[]>([]);
@@ -43,6 +52,9 @@ export function useStatePackages(rawQuery: string, filter: OutdoorPlaceFilter = 
   const [laptopCatalog, setLaptopCatalog] = useState<LaptopCatalog | null>(null);
   const [laptopStatus, setLaptopStatus] = useState('');
   const [laptopBusy, setLaptopBusy] = useState(false);
+  const [download, setDownload] = useState<LaptopDownload | null>(null);
+  const [stopping, setStopping] = useState(false);
+  const cancelRequested = useRef(false);
   const [laptopProgress, setLaptopProgress] = useState<LaptopTransferProgress | null>(null);
   const [trustedLaptopSigners, setTrustedLaptopSigners] = useState<readonly string[]>([]);
   const mounted = useRef(true);
@@ -85,7 +97,7 @@ export function useStatePackages(rawQuery: string, filter: OutdoorPlaceFilter = 
   }, []);
 
   useEffect(() => {
-    if (!laptopBusy) return;
+    if (!download) return;
     let active = true;
     let polling = false;
     const timer = setInterval(() => {
@@ -96,9 +108,8 @@ export function useStatePackages(rawQuery: string, filter: OutdoorPlaceFilter = 
         .then((payload) => {
           if (!active || !mounted.current) return;
           const progress = JSON.parse(payload) as LaptopTransferProgress;
-          setLaptopProgress(progress);
-          const message = laptopTransferMessage(progress);
-          if (message) setLaptopStatus(message);
+          if (progress.phase === 'downloading' || progress.phase === 'verifying')
+            setLaptopProgress(progress);
         })
         .catch(() => {})
         .finally(() => {
@@ -109,7 +120,7 @@ export function useStatePackages(rawQuery: string, filter: OutdoorPlaceFilter = 
       active = false;
       clearInterval(timer);
     };
-  }, [laptopBusy]);
+  }, [download]);
 
   useEffect(() => {
     mounted.current = true;
@@ -190,46 +201,101 @@ export function useStatePackages(rawQuery: string, filter: OutdoorPlaceFilter = 
     }
   }
 
-  async function operation(action: () => Promise<string | null>, laptop = false) {
+  function applyPackages(payload: string) {
+    const installed = JSON.parse(payload) as InstalledStatePackage[];
+    detailRequest.current++;
+    setDetail(null);
+    setPackages(installed);
+    setStatus('State packages updated. Your place notes and recordings are kept.');
+  }
+
+  async function operation(action: () => Promise<string | null>) {
     if (!ready || inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
-    if (laptop) {
-      setLaptopBusy(true);
-      setLaptopProgress({ phase: 'downloading', receivedBytes: 0, totalBytes: 0 });
-      setLaptopStatus('Downloading the selected state. Keep the app open…');
-    }
     setStatus('Verifying the state package and available storage…');
     try {
       const payload = await action();
       if (mounted.current) {
-        if (payload) {
-          detailRequest.current++;
-          setDetail(null);
-          setPackages(JSON.parse(payload));
-          setStatus('State packages updated. Your place notes and recordings are kept.');
-          if (laptop)
-            setLaptopStatus(
-              'State installed and ready offline. You can disconnect from the laptop.',
-            );
-        } else setStatus('State package selection cancelled.');
+        if (payload) applyPackages(payload);
+        else setStatus('State package selection cancelled.');
       }
     } catch (error) {
-      if (mounted.current) {
-        const message = error instanceof Error ? error.message : String(error);
-        setStatus(message);
-        if (laptop) setLaptopStatus(message);
+      if (mounted.current) setStatus(error instanceof Error ? error.message : String(error));
+    } finally {
+      inFlight.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
+
+  const laptopRows = (laptopCatalog?.packages ?? []).map((entry) => {
+    const current = packages.find((item) => item.state === entry.state);
+    const installed = current?.sha256 === entry.sha256 && !current.integrityError;
+    return { entry, current, installed, eligible: !installed && !entry.requiresTrust };
+  });
+  const available = laptopRows.filter((row) => row.eligible).map((row) => row.entry);
+
+  async function downloadPackages(queue: readonly LaptopStatePackage[]) {
+    if (!ready || !mounted.current || inFlight.current || !queue.length) return;
+    const request = ++laptopRequest.current;
+    inFlight.current = true;
+    cancelRequested.current = false;
+    setBusy(true);
+    setLaptopBusy(true);
+    const totalBytes = queue.reduce((sum, entry) => sum + entry.bytes, 0);
+    let completedBytes = 0;
+    let completed = 0;
+    try {
+      for (const entry of queue) {
+        if (!mounted.current || request !== laptopRequest.current || cancelRequested.current) break;
+        setDownload({
+          entry,
+          position: completed + 1,
+          count: queue.length,
+          completedBytes,
+          totalBytes,
+        });
+        setLaptopProgress(null);
+        setLaptopStatus('Downloading… Keep the app open.');
+        const payload = await nativeSpikes.downloadLaptopPackage(entry.state);
+        // Activation can finish while cancellation is waiting on the native installer.
+        if (!mounted.current) return;
+        applyPackages(payload);
+        completedBytes += entry.bytes;
+        completed++;
       }
+      if (!mounted.current || request !== laptopRequest.current) return;
+      setLaptopStatus(
+        completed < queue.length
+          ? `Transfer cancelled. ${completed} of ${queue.length} installed.`
+          : `${completed} ${completed === 1 ? 'package' : 'packages'} ready offline. You can disconnect.`,
+      );
+    } catch (error) {
+      if (!mounted.current || request !== laptopRequest.current) return;
+      const reason = error instanceof Error ? error.message : String(error);
+      const message = cancelRequested.current
+        ? 'Transfer cancelled.'
+        : `Could not install ${queue[completed]!.name}. ${reason}`;
+      setLaptopStatus(`${message} ${completed} of ${queue.length} installed.`);
+      setStatus(message);
     } finally {
       inFlight.current = false;
       if (mounted.current) {
         setBusy(false);
-        if (laptop) {
-          setLaptopBusy(false);
-          setLaptopProgress(null);
-        }
+        setLaptopBusy(false);
+        setDownload(null);
+        setStopping(false);
+        setLaptopProgress(null);
       }
     }
+  }
+
+  async function cancelLaptop() {
+    if (download) {
+      cancelRequested.current = true;
+      setStopping(true);
+    }
+    await nativeSpikes.cancelLaptopPackage().catch(() => {});
   }
 
   async function connectLaptop(address: string, code: string, fingerprint = ''): Promise<boolean> {
@@ -261,7 +327,9 @@ export function useStatePackages(rawQuery: string, filter: OutdoorPlaceFilter = 
       const catalog = JSON.parse(payload) as LaptopCatalog;
       setLaptopCatalog(catalog);
       setLaptopStatus(
-        `${catalog.packages.length} states available.${catalog.unsupportedCount ? ` ${catalog.unsupportedCount} states require a different app build.` : ''}${catalog.blockedCount ? ` ${catalog.blockedCount} older or conflicting updates were blocked.` : ''}${catalog.signerFingerprint && !catalog.signerTrusted ? ' Approve this laptop to enable newer signed packages.' : catalog.packages.length ? ' Choose a state to download or update.' : ' Restore matching public packages on the laptop and reconnect.'}`,
+        catalog.packages.length
+          ? ''
+          : 'Restore matching public packages on the laptop and reconnect.',
       );
       return true;
     } catch (error) {
@@ -278,12 +346,12 @@ export function useStatePackages(rawQuery: string, filter: OutdoorPlaceFilter = 
     }
   }
 
-  async function disconnectLaptop() {
+  const disconnectLaptop = useCallback(async () => {
     laptopRequest.current++;
     setLaptopCatalog(null);
     setLaptopStatus('Laptop disconnected. Installed states remain available offline.');
     await nativeSpikes.disconnectLaptopPackages().catch(() => {});
-  }
+  }, []);
   async function changeLaptopCatalog(action: () => Promise<string>, message: string) {
     if (!mounted.current || !nativeSpikes.laptopUpdatesAvailable || inFlight.current) return;
     inFlight.current = true;
@@ -376,14 +444,22 @@ export function useStatePackages(rawQuery: string, filter: OutdoorPlaceFilter = 
         'Checking available state updates…',
       ),
     laptopCatalog,
-    laptopStatus,
+    laptopStatus:
+      download && laptopCatalog && laptopProgress
+        ? (laptopTransferMessage(laptopProgress) ?? laptopStatus)
+        : laptopStatus,
     laptopBusy,
     laptopProgress,
+    laptopRows,
+    available,
+    download,
+    stopping,
     connectLaptop,
     disconnectLaptop,
-    cancelLaptop: () => nativeSpikes.cancelLaptopPackage().catch(() => {}),
+    cancelLaptop,
+    installAllFromLaptop: () => downloadPackages(available),
     installFromLaptop: (state: string) =>
-      operation(() => nativeSpikes.downloadLaptopPackage(state), true),
+      downloadPackages(available.filter((entry) => entry.state === state)),
     select,
     clearSelection: () => {
       detailRequest.current++;

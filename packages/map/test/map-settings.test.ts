@@ -73,6 +73,25 @@ it('distinguishes the bundled map from empty public installs and private imports
   expect(text).not.toContain('Permission is hereby granted');
 });
 
+it('opens laptop downloads directly from public packages and returns to Maps', async () => {
+  await act(async () => {
+    root = create(
+      createElement(MapSettings, {
+        imports,
+        statePackages: { ...statePackages, laptopAvailable: true },
+        onShowCoverage: vi.fn(),
+      }),
+    );
+  });
+  const header = () => root.root.findByType('header').props;
+  await act(async () =>
+    root.root.findByProps({ title: 'Download public packages' }).props.onPress(),
+  );
+  expect(header().title).toBe('Connect to laptop');
+  await act(async () => header().onBack());
+  expect(header().title).toBe('Maps');
+});
+
 it('offers retry and confirmed reset only when an import restore failed', async () => {
   const retryRestore = vi.fn();
   const render = (restoreFailed: boolean) =>

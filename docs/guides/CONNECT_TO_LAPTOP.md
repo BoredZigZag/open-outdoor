@@ -34,9 +34,12 @@ pnpm map:public:restore NY
 
 1. Start `pnpm map:laptop` and open its printed pairing page on the laptop.
 2. On the iPhone, open **Settings → Wi-Fi**, join the hotspot name displayed on the page and enter its Wi-Fi password. Keep the phone on this hotspot throughout pairing and downloads.
-3. In Open Outdoor, open **Settings → Maps → Add a map → From laptop**. Allow **Local Network** access if asked.
+3. In Open Outdoor, open **Settings → Maps → Download public packages**. You can also use **Add a map → From laptop**. Allow **Local Network** access if asked.
 4. Choose **Scan QR code**, allow Camera access and scan the app pairing QR on the laptop. Alternatively, choose **Enter address and code**, enter the current address/session code and choose **Connect**. The hotspot Wi-Fi password and app pairing code are separate credentials.
-5. Choose **Download** for a state. Keep the app open and laptop awake until installation finishes. Choose **Disconnect** when done. Installed states remain available offline.
+5. Review the package count and sizes, then tap **Download all** once or choose a single state. **Download all** includes new packages, eligible updates and repairs. It skips matching healthy packages, even hidden ones, and any updates awaiting trust.
+6. Keep the download screen open and the laptop awake. The progress bar tracks total bytes across the queue. Each package is verified and installed separately. Choose **Disconnect** when done.
+
+**Cancel transfer** stops the queue. If a package is already being installed, it can finish. A failed download also stops the queue and shows which state needs attention. Completed states stay available offline. After fixing the problem, reconnect if necessary and tap **Download all** again to get the remaining packages. The installed size shown covers the selected packages. The phone also needs temporary space and room for rollback.
 
 Nearby discovery searches the hotspot for five seconds. If discovery is unavailable, QR/manual pairing still works. After joining the hotspot, choose **Search again**. Permission dialogs do not cancel pairing; backgrounding or closing the panel cancels discovery/scanning/transfers and forgets session credentials. Camera frames are never saved or uploaded.
 

@@ -1,15 +1,193 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { TextInput, View } from 'react-native';
 import { ProductText as Text, useAnnouncement } from './accessibility';
-import { ProductButton, usePalette } from './ProductComponents';
-import type { useStatePackages } from './useStatePackages';
+import { ProductButton, ProductRow, usePalette } from './ProductComponents';
+import type { StatePackagesService } from './useStatePackages';
 import { useLaptopPairing } from './useLaptopPairing';
+
+function size(bytes: number) {
+  return bytes >= 1073741824
+    ? `${(bytes / 1073741824).toFixed(2)} GiB`
+    : `${(bytes / 1048576).toFixed(1)} MiB`;
+}
+
+function DownloadSummary({ service }: { service: StatePackagesService }) {
+  const p = usePalette();
+  const { available, laptopRows, download, laptopProgress, laptopCatalog } = service;
+  if (!laptopCatalog) return null;
+  const installed = laptopRows.filter((row) => row.installed).length;
+  const locked = laptopRows.length - installed - available.length;
+  const updates = laptopRows.filter((row) => row.eligible && row.current).length;
+  const received = download
+    ? download.completedBytes + Math.min(download.entry.bytes, laptopProgress?.receivedBytes ?? 0)
+    : 0;
+  const percent = download ? Math.floor((received / download.totalBytes) * 100) : 0;
+  const title = download
+    ? `${download.position} of ${download.count} · ${download.entry.name}`
+    : available.length
+      ? `${available.length} ${available.length === 1 ? 'package' : 'packages'} to download`
+      : locked
+        ? 'Approval required'
+        : installed
+          ? 'All available packages up to date'
+          : 'No compatible packages';
+  return (
+    <View style={{ backgroundColor: p.selected, borderRadius: 23, padding: 16, gap: 10 }}>
+      <Text accessibilityRole="header" style={{ fontFamily: 'Georgia', fontSize: 23 }}>
+        {title}
+      </Text>
+      {download ? (
+        <>
+          <View
+            accessible
+            accessibilityRole="progressbar"
+            accessibilityLabel="Overall download progress"
+            accessibilityValue={{ min: 0, now: percent, max: 100 }}
+            style={{ height: 8, borderRadius: 4, backgroundColor: p.surface, overflow: 'hidden' }}
+          >
+            <View style={{ height: 8, width: `${percent}%`, backgroundColor: p.accent }} />
+          </View>
+          <Text style={{ fontWeight: '700', color: p.accent, fontVariant: ['tabular-nums'] }}>
+            {percent}% · {size(received)} of {size(download.totalBytes)}
+          </Text>
+          <Text>
+            {service.stopping
+              ? 'Stopping after any installation in progress…'
+              : download.count === 1 && laptopProgress?.phase === 'downloading'
+                ? 'Keep the download screen open.'
+                : service.laptopStatus}
+          </Text>
+          <ProductButton
+            key="cancel-download"
+            label="Cancel transfer"
+            hint="Stop this download and all remaining downloads. Completed packages stay installed."
+            disabled={
+              service.stopping ||
+              (laptopProgress?.phase === 'verifying' && download.position === download.count)
+            }
+            onPress={service.cancelLaptop}
+          />
+        </>
+      ) : (
+        <>
+          {!!available.length && (
+            <Text>
+              {size(available.reduce((sum, item) => sum + item.bytes, 0))} download ·{' '}
+              {size(available.reduce((sum, item) => sum + item.installedBytes, 0))} installed
+            </Text>
+          )}
+          {!!(updates || installed || locked) && (
+            <Text style={{ color: p.muted, fontSize: 15 }}>
+              {[
+                updates && `${updates} ${updates === 1 ? 'update' : 'updates'} included`,
+                installed && `${installed} up to date`,
+                locked && `${locked} awaiting trust`,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </Text>
+          )}
+          {!!service.laptopStatus && (
+            <Text accessibilityLiveRegion="polite">{service.laptopStatus}</Text>
+          )}
+          {!!available.length && (
+            <ProductButton
+              key="download-all"
+              primary
+              icon="layers"
+              label="Download all"
+              hint="Install all available public packages and updates. Skip current packages and those awaiting trust."
+              disabled={service.busy}
+              onPress={service.installAllFromLaptop}
+            />
+          )}
+        </>
+      )}
+      {!!laptopCatalog.unsupportedCount && (
+        <Text>{laptopCatalog.unsupportedCount} incompatible with this app build</Text>
+      )}
+      {!!laptopCatalog.blockedCount && (
+        <Text>{laptopCatalog.blockedCount} older or conflicting updates blocked</Text>
+      )}
+    </View>
+  );
+}
+
+function PackageList({ service }: { service: StatePackagesService }) {
+  const p = usePalette();
+  const [details, setDetails] = useState(false);
+  const [showCurrent, setShowCurrent] = useState(false);
+  if (!service.laptopRows.length) return null;
+  const currentCount = service.laptopRows.filter((row) => row.installed).length;
+  const canCollapse = currentCount > 1 && !details;
+  return (
+    <View>
+      <ProductButton
+        label="Snapshot details"
+        hint="Show or hide package dates, versions and checksums for each state"
+        expanded={details}
+        onPress={() => setDetails(!details)}
+      />
+      {canCollapse && (
+        <ProductButton
+          label={`Up to date (${currentCount})`}
+          hint="Show or hide packages that already match this laptop"
+          expanded={showCurrent}
+          onPress={() => setShowCurrent(!showCurrent)}
+        />
+      )}
+      {service.laptopRows.map(({ entry, current, installed, eligible }) => {
+        if (installed && canCollapse && !showCurrent) return null;
+        const active = service.download?.entry.state === entry.state;
+        const title = installed
+          ? `${entry.name} installed`
+          : active
+            ? `Downloading ${entry.name}`
+            : current?.integrityError
+              ? `Reinstall ${entry.name}`
+              : current
+                ? `Update ${entry.name}`
+                : `Download ${entry.name}`;
+        return (
+          <View key={entry.state}>
+            <ProductRow
+              title={title}
+              icon={installed ? 'check' : eligible ? 'layers' : 'private'}
+              subtitle={
+                installed
+                  ? `${size(entry.installedBytes)} on device`
+                  : `${entry.requiresTrust ? 'Trust required · ' : ''}${size(entry.bytes)} download · ${size(entry.installedBytes)} installed`
+              }
+              disabled={service.busy || !eligible}
+              onPress={() => service.installFromLaptop(entry.state)}
+            />
+            {details && (
+              <View style={{ paddingVertical: 8, gap: 4 }}>
+                {current && (
+                  <Text style={{ color: p.muted, fontSize: 14 }}>
+                    Installed snapshot {current.sha256.slice(0, 12)} · Packaged{' '}
+                    {current.generatedAt?.slice(0, 10) || 'date unavailable'}
+                  </Text>
+                )}
+                <Text style={{ color: p.muted, fontSize: 14 }}>
+                  Available snapshot {entry.sha256.slice(0, 12)}
+                  {entry.generatedAt ? ` · Packaged ${entry.generatedAt.slice(0, 10)}` : ''}
+                  {entry.revision ? ` · Version ${entry.revision}` : ''}
+                </Text>
+              </View>
+            )}
+          </View>
+        );
+      })}
+    </View>
+  );
+}
 
 export function LaptopPackages({
   service,
   embedded = false,
 }: {
-  readonly service: ReturnType<typeof useStatePackages>;
+  readonly service: StatePackagesService;
   readonly embedded?: boolean;
 }) {
   const palette = usePalette();
@@ -19,6 +197,13 @@ export function LaptopPackages({
   const [fingerprint, setFingerprint] = useState('');
   const [manualOpen, setManualOpen] = useState(false);
   const [trustOpen, setTrustOpen] = useState(false);
+  const { disconnectLaptop, laptopAvailable } = service;
+  useEffect(() => {
+    if (!embedded || !laptopAvailable) return;
+    return () => {
+      void disconnectLaptop();
+    };
+  }, [embedded, laptopAvailable, disconnectLaptop]);
   const pairing = useLaptopPairing(
     open && service.laptopAvailable && !service.laptopCatalog,
     service.connectLaptop,
@@ -28,7 +213,14 @@ export function LaptopPackages({
     },
   );
   // Announce outcomes, while the transfer's changing byte counter remains readable on demand.
-  useAnnouncement(service.laptopBusy ? '' : service.laptopStatus);
+  useAnnouncement(
+    service.laptopBusy
+      ? ''
+      : service.laptopStatus ||
+          (service.laptopCatalog
+            ? `Connected. ${service.available.length} packages ready to download.`
+            : ''),
+  );
   const inputStyle = {
     color: palette.text,
     fontSize: 17,
@@ -57,26 +249,6 @@ export function LaptopPackages({
       )}
       {open && (
         <>
-          {service.laptopProgress && (
-            <View
-              accessible
-              accessibilityLabel={`Transfer phase ${service.laptopProgress.phase}`}
-              style={{ backgroundColor: palette.selected, borderRadius: 18, padding: 18, gap: 6 }}
-            >
-              <Text
-                style={{
-                  color: palette.accent,
-                  letterSpacing: 1.4,
-                  textTransform: 'uppercase',
-                  fontSize: 13,
-                  fontWeight: '700',
-                }}
-              >
-                {service.laptopProgress.phase}
-              </Text>
-              <Text>Keep the app open.</Text>
-            </View>
-          )}
           {!service.laptopCatalog && (
             <Text>
               Start the server on your laptop, then join its Wi-Fi hotspot in phone Settings. Scan
@@ -218,40 +390,29 @@ export function LaptopPackages({
                   )}
                 </>
               )}
-              <Text accessibilityLiveRegion={service.laptopBusy ? 'none' : 'polite'}>
-                {service.laptopStatus}
-              </Text>
-              {service.laptopBusy && (
+              {!service.laptopCatalog && !!service.laptopStatus && (
+                <Text accessibilityLiveRegion={service.laptopBusy ? 'none' : 'polite'}>
+                  {service.laptopStatus}
+                </Text>
+              )}
+              {!service.laptopCatalog && service.laptopBusy && (
                 <ProductButton
                   label="Cancel transfer"
-                  hint="Stop this transfer and keep existing installed states"
-                  disabled={service.laptopProgress?.phase === 'verifying'}
-                  onPress={() => {
-                    void service.cancelLaptop();
-                  }}
+                  hint="Cancel the laptop connection"
+                  onPress={service.cancelLaptop}
                 />
               )}
               {service.laptopCatalog && (
                 <>
-                  <Text>Connected to {address.trim()}</Text>
+                  <DownloadSummary service={service} />
                   {service.laptopCatalog.signerFingerprint && (
-                    <>
-                      <ProductButton
-                        primary
-                        label="Check for updates"
-                        hint="Refresh signed packages available from this connected laptop"
-                        disabled={service.busy}
-                        onPress={() => {
-                          void service.refreshLaptopPackages();
-                        }}
-                      />
-                      {!!service.laptopCatalog.blockedCount && (
-                        <Text>
-                          {service.laptopCatalog.blockedCount} older or conflicting packages were
-                          blocked.
-                        </Text>
-                      )}
-                    </>
+                    <ProductButton
+                      primary={!service.available.length && !!service.laptopCatalog.signerTrusted}
+                      label="Check for updates"
+                      hint="Refresh signed packages available from this connected laptop"
+                      disabled={service.busy}
+                      onPress={service.refreshLaptopPackages}
+                    />
                   )}
                   {service.laptopCatalog.signerFingerprint &&
                     !service.laptopCatalog.signerTrusted && (
@@ -264,7 +425,7 @@ export function LaptopPackages({
                           <>
                             <Text>
                               Approve only the laptop whose pairing page you scanned or compared.
-                              Trust stays on this phone until you remove it; installed maps and
+                              Trust stays on this phone until you remove it. Installed maps and
                               replay protection are retained.
                             </Text>
                             <ProductButton
@@ -284,65 +445,14 @@ export function LaptopPackages({
                         )}
                       </>
                     )}
-                  {service.laptopCatalog.packages.map((entry) => {
-                    const current = service.packages.find((item) => item.state === entry.state);
-                    const installed = service.packages.some(
-                      (current) => current.sha256 === entry.sha256 && !current.integrityError,
-                    );
-                    return (
-                      <View
-                        key={entry.state}
-                        style={{
-                          gap: 8,
-                          paddingVertical: 12,
-                          borderTopWidth: 1,
-                          borderTopColor: palette.rule,
-                        }}
-                      >
-                        <Text style={{ fontWeight: '700' }}>{entry.name}</Text>
-                        <Text>
-                          {(entry.bytes / 1048576).toFixed(1)} MiB download ·{' '}
-                          {(entry.installedBytes / 1048576).toFixed(1)} MiB installed
-                        </Text>
-                        {current && (
-                          <Text>
-                            Installed snapshot {current.sha256.slice(0, 12)} · Packaged{' '}
-                            {current.generatedAt?.slice(0, 10) || 'date unavailable'}
-                          </Text>
-                        )}
-                        {entry.generatedAt && (
-                          <Text>
-                            Available snapshot {entry.sha256.slice(0, 12)} · Packaged{' '}
-                            {entry.generatedAt.slice(0, 10)}
-                            {entry.revision ? ` · Version ${entry.revision}` : ''}
-                          </Text>
-                        )}
-                        {entry.requiresTrust && !installed && (
-                          <Text>Trust this laptop before installing this signed update.</Text>
-                        )}
-                        <ProductButton
-                          label={
-                            installed
-                              ? `${entry.name} installed`
-                              : current
-                                ? `Update ${entry.name}`
-                                : `Download ${entry.name}`
-                          }
-                          hint="Download, verify and install this state for offline use"
-                          disabled={service.busy || installed || entry.requiresTrust === true}
-                          onPress={() => {
-                            void service.installFromLaptop(entry.state);
-                          }}
-                        />
-                      </View>
-                    );
-                  })}
+                  <PackageList service={service} />
                   <Text
                     accessibilityRole="header"
                     style={{ fontFamily: 'Georgia', fontSize: 23, marginTop: 16 }}
                   >
                     Connection
                   </Text>
+                  <Text>Connected to {address.trim()}</Text>
                   {service.laptopCatalog.signerTrusted && (
                     <>
                       <Text>This laptop is trusted for signed state updates.</Text>
