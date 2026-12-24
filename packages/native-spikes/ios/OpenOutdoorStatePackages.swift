@@ -130,13 +130,19 @@ internal final class OpenOutdoorStatePackages {
     }
     return hasher.finalize().map { String(format: "%02x", $0) }.joined()
   }
-  private func open(_ url: URL) throws -> OpaquePointer {
+  private func open(_ url: URL, vocabulary: Bool = false) throws -> OpaquePointer {
     var db: OpaquePointer?
     guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK,
       let db else { if let db { sqlite3_close(db) }; throw failure("Cannot open state catalog.") }
     sqlite3_limit(db, SQLITE_LIMIT_LENGTH, 1024 * 1024 * 1024)
     sqlite3_limit(db, SQLITE_LIMIT_SQL_LENGTH, 4096)
-    sqlite3_exec(db, "PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; PRAGMA cache_size=-4096", nil, nil, nil)
+    sqlite3_exec(db, "PRAGMA trusted_schema=OFF; PRAGMA cache_size=-4096", nil, nil, nil)
+    // Only an in-memory temp view is created. The catalog is opened SQLITE_OPEN_READONLY.
+    if vocabulary && sqlite3_exec(db, "PRAGMA temp_store=MEMORY; CREATE VIRTUAL TABLE temp.words USING fts5vocab(main,search,row)", nil, nil, nil) != SQLITE_OK {
+      sqlite3_close(db)
+      throw failure("Cannot open the state search vocabulary.")
+    }
+    sqlite3_exec(db, "PRAGMA query_only=ON", nil, nil, nil)
     return db
   }
   private func rows(_ db: OpaquePointer, _ sql: String, _ values: [String] = []) throws -> [[String]] {
@@ -424,6 +430,40 @@ internal final class OpenOutdoorStatePackages {
     } else { throw failure("Unsupported state package action.") }
     return try list()
   }
+  static func searchPlaces(_ payload: String, stores: [OpenOutdoorStatePackages]) throws -> String {
+    let request = try OpenOutdoorPlaceSearch(payload)
+    var active: [(OpenOutdoorStatePackages, Pin)] = []
+    for store in stores where request.source == "all" || request.source == store.channel {
+      for entry in try store.entries() where entry.visible && entry.quarantined != true {
+        active.append((store, entry.current))
+      }
+    }
+    var batches: [[String]] = []
+    for fuzzy in [false,true] {
+      if fuzzy && (!batches.isEmpty || !request.terms.contains(where: { (4...40).contains($0.count) })) { break }
+      for (store, pin) in active {
+        let db = try store.open(store.file(pin,"sqlite"), vocabulary: fuzzy)
+        defer { sqlite3_close(db) }
+        let matches = try request.candidates(state: pin.state, channel: store.channel, fuzzy: fuzzy) {
+          try store.rows(db, $0, $1)
+        }
+        if !matches.isEmpty { batches.append(matches) }
+      }
+    }
+    // Round-robin across every state before the bridge cap. JS ranks local and state hits together.
+    var remaining = 2 * 1024 * 1024 - 2
+    var output: [String] = []
+    for i in 0..<(batches.map { $0.count }.max() ?? 0) {
+      for batch in batches where i < batch.count {
+        let item = batch[i]
+        guard item.utf8.count + 1 <= remaining else { continue }
+        remaining -= item.utf8.count + 1
+        output.append(item)
+      }
+    }
+    return "[" + output.joined(separator: ",") + "]"
+  }
+
   func search(_ query: String, category: String = "all") throws -> String {
     let tokens = query.prefix(200).split(whereSeparator: { !$0.isLetter && !$0.isNumber })
     guard !tokens.isEmpty else { return "[]" }

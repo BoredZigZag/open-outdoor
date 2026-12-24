@@ -16,8 +16,21 @@ The native Files installer recognizes exact checksums pinned in the app's `loade
 - Installation streams the SQLite copy and extracts the tile blob in 1 MiB chunks. The map reads the local PMTiles file directly, loading tiles for the visible region; the whole state is never passed as JavaScript GeoJSON.
 - Source geometry, including elevation coordinates, remains unchanged in the catalog. Display tiles repair invalid polygons, handle antimeridian seams, simplify and quantize geometry. Their zoom range is 5–10, with native overzoom above 10; display precision does not increase when overzooming.
 - Roads and trails are included from zoom 8. State POIs use the project's category colors, category filter and marker-detail zoom settings. State vector POIs are not clustered; bundled/manual-import markers retain their existing clustering.
-- Search returns at most 30 state results using token-prefix matching. Detail queries retrieve one selected record. Geometry larger than 2 MiB is withheld from the JavaScript bridge, with an explicit message; the map, indexed record and authoritative on-disk geometry remain available.
+- Search compares candidates from every visible, healthy state with bundled and imported matches before displaying up to 30 results. Exact names rank first, followed by partial names, context and similar spellings. Distance breaks ties. The phone uses the existing full-text and spatial indexes. Only small candidate records cross the native bridge, capped at 2 MiB. Detail queries retrieve one selected record. Geometry larger than 2 MiB stays on disk.
 - Numeric upstream names/units are converted to visitor text, with their original values retained as `sourceName`/`sourceUnit`. Source IDs are retained across state overlap and updates. Composed search deduplicates matching IDs and keeps public and private identities distinct. Existing notes remain associated with their original IDs.
+
+## Using offline Search
+
+Install the updated iPhone build to enable the new native search and history features. Existing state packages work without rebuilding or downloading them again.
+
+- Type a place name or part of a name. If the state search finds no direct matches, it checks for one missing, extra, changed or transposed letter in words of 4–40 characters. Similar matches are labeled.
+- Tap **Near me** for a one-time location fix. If the phone cannot get a fix, Search uses the map center and tells you. You can also tap a category without typing. Nearby browsing defaults to 25 miles.
+- Open **Filters** to combine categories with a source and a radius of 5, 25 or 100 miles, or choose **Any distance**. Results can match any selected category. **Clear filters** keeps the typed query.
+- Switch between **Map** and **List**. Pan or zoom the result map and tap **Search this area** to replace the radius with the visible bounds. From the list, this action uses the last Explore view when available. Tap a pin or row to open the place in Explore. For trails and areas, distance and pin placement use the center of the feature bounds. Distances are straight-line estimates.
+- Enter decimal latitude followed by longitude, separated by a comma or space, to open a pin in Explore. Coordinate jumps work without a state package.
+- Submitting a text query or opening a matching result saves up to eight recent queries on the device. Coordinate jumps and GPS fixes stay out of history. The protected history file is excluded from backup. Clear the search field and filters, then tap **Clear recent searches** to delete it.
+
+For phone acceptance, check denied location access, VoiceOver, large text, an offline restart, deletion of history, cross-state ranking and map selection with multiple visible packages.
 
 ## Storage and lifecycle
 

@@ -6,6 +6,12 @@ import { recordedHikeDisplay } from '../../recorder/src';
 import { palettes } from '@open-outdoor/shared';
 
 const mocks = vi.hoisted(() => ({
+  requestPermissions: vi.fn(),
+  addListener: vi.fn(),
+  removeListener: vi.fn(),
+  recentSearches: vi.fn(),
+  saveRecentSearches: vi.fn(),
+  search: vi.fn(),
   query: vi.fn(),
   jump: vi.fn(),
   zoom: vi.fn(),
@@ -88,6 +94,11 @@ vi.mock(
     GeoJSONSource: 'source',
     Layer: 'layer',
     NativeUserLocation: 'location',
+    LocationManager: {
+      requestPermissions: mocks.requestPermissions,
+      addListener: mocks.addListener,
+      removeListener: mocks.removeListener,
+    },
   }),
 );
 vi.mock('../../../apps/mobile/node_modules/react-native', () => ({
@@ -97,6 +108,7 @@ vi.mock('../../../apps/mobile/node_modules/react-native', () => ({
   TextInput: 'input',
   Pressable: 'pressable',
   Platform: { OS: 'ios' },
+  AppState: { addEventListener: () => ({ remove: vi.fn() }) },
   Alert: {},
   Linking: {},
   Share: {},
@@ -129,11 +141,22 @@ vi.mock('../../../apps/mobile/node_modules/@protomaps/basemaps/dist/esm/index.js
   namedFlavor: () => ({}),
 }));
 import { OutdoorMap } from '../../../apps/mobile/OutdoorMap';
+vi.mock('../../../apps/mobile/nativeSpikes', () => ({
+  nativeSpikes: {
+    placeSearchAvailable: true,
+    recentSearches: mocks.recentSearches,
+    saveRecentSearches: mocks.saveRecentSearches,
+  },
+}));
+vi.mock('../../../apps/mobile/useStateSearch', () => ({ useStateSearch: mocks.search }));
 let root: ReturnType<typeof create>;
 let adapter: OutdoorMapAdapter;
 let props: Parameters<typeof OutdoorMap>[0];
 beforeEach(() => {
   vi.resetAllMocks();
+  mocks.recentSearches.mockResolvedValue('[]');
+  mocks.saveRecentSearches.mockResolvedValue(undefined);
+  mocks.search.mockReturnValue({ results: [] });
   mocks.routeColor = '#ef7826';
   adapter = new OutdoorMapAdapter();
   props = {
@@ -205,19 +228,16 @@ async function selectPoint() {
 }
 it('does not show No matches during a pending or failed state search', async () => {
   const retrySearch = vi.fn();
+  mocks.search.mockReturnValue({ results: [], searching: true, retrySearch });
   props = {
     ...props,
     section: 'search',
     query: 'missing',
-    statePackages: { ...props.statePackages, searching: true, retrySearch },
   };
   await mount();
   expect(JSON.stringify(root.toJSON())).toContain('Searching installed maps');
   expect(JSON.stringify(root.toJSON())).not.toContain('No matches');
-  props = {
-    ...props,
-    statePackages: { ...props.statePackages, searching: false, searchFailed: true },
-  };
+  mocks.search.mockReturnValue({ results: [], searchFailed: true, retrySearch });
   await act(async () => root.update(createElement(OutdoorMap, props)));
   expect(JSON.stringify(root.toJSON())).not.toContain('No matches');
   await act(async () =>
@@ -227,7 +247,7 @@ it('does not show No matches during a pending or failed state search', async () 
       .props.onPress(),
   );
   expect(retrySearch).toHaveBeenCalledOnce();
-  props = { ...props, statePackages: { ...props.statePackages, searchFailed: false } };
+  mocks.search.mockReturnValue({ results: [] });
   await act(async () => root.update(createElement(OutdoorMap, props)));
   expect(JSON.stringify(root.toJSON())).toContain('No matches');
 });
@@ -593,10 +613,20 @@ it('opens categories directly from the Search field and applies a filter without
       .props.onPress(),
   );
   const sheet = root.root.findByType('sheet');
-  expect(sheet.props.title).toBe('Categories');
-  expect(sheet.findAllByType('button')).toHaveLength(0);
-  await act(async () => sheet.findByType('choices').props.onChange('water'));
+  expect(sheet.props.title).toBe('Search filters');
+  await act(async () =>
+    sheet
+      .findAllByType('pressable')
+      .find((node) => node.props.accessibilityLabel === 'Water')!
+      .props.onPress(),
+  );
   expect(props.onPlaceFilterChange).toHaveBeenCalledWith('water');
+  await act(async () =>
+    sheet
+      .findAllByType('button')
+      .find((node) => node.props.label === 'Show results')!
+      .props.onPress(),
+  );
   expect(sheet.props.visible).toBe(false);
   expect(mocks.jump).not.toHaveBeenCalled();
 });
@@ -735,6 +765,91 @@ it('keeps Search quick filters in one scrollable row and selects Campsites', asy
   ]);
   await act(async () => filters[1]!.props.onPress());
   expect(props.onPlaceFilterChange).toHaveBeenCalledWith('campsite');
+});
+
+function chip(label: string) {
+  return root.root.findAllByType('pressable').find((n) => n.props.accessibilityLabel === label)!;
+}
+
+it('uses a fresh one-shot location for nearby browsing, then releases it', async () => {
+  props.section = 'search';
+  mocks.requestPermissions.mockResolvedValue(true);
+  await mount();
+  expect(mocks.requestPermissions).not.toHaveBeenCalled();
+  await act(async () => chip('Near me').props.onPress());
+  const report = mocks.addListener.mock.calls[0]![0];
+  await act(async () =>
+    report({
+      coords: { latitude: 42, longitude: -74, accuracy: 10 },
+      timestamp: Date.now() / 1000,
+    }),
+  );
+  expect(mocks.removeListener).toHaveBeenCalledWith(report);
+  expect(root.root.findAllByType('row')[0]!.props.subtitle).toContain('<0.1 mi');
+  expect(JSON.stringify(root.toJSON())).toContain('Your position');
+});
+
+it('falls back to map center if location access is denied', async () => {
+  props.section = 'search';
+  adapter.moveCamera({ center: [-74, 42], zoom: 10 });
+  mocks.requestPermissions.mockResolvedValue(false);
+  await mount();
+  await act(async () => chip('Near me').props.onPress());
+  expect(JSON.stringify(root.toJSON())).toContain('Location unavailable');
+  expect(root.root.findAllByType('row')).toHaveLength(2);
+  expect(mocks.addListener).not.toHaveBeenCalled();
+});
+
+it('switches to a result map, restricts the search to its new bounds and returns to the list', async () => {
+  props.section = 'search';
+  props.query = 'Synthetic';
+  await mount();
+  await act(async () => chip('Map').props.onPress());
+  expect(root.root.findByType('source').props.data.features).toHaveLength(2);
+  await act(async () =>
+    root.root
+      .findByType('native-map')
+      .props.onRegionDidChange({ nativeEvent: { bounds: [0, 0, 1, 1] } }),
+  );
+  await act(async () => chip('Search this area').props.onPress());
+  expect(root.root.findByType('source').props.data.features).toHaveLength(0);
+  await act(async () => chip('List').props.onPress());
+  expect(JSON.stringify(root.toJSON())).toContain('No matches');
+  expect(mocks.search.mock.lastCall![1].area).toEqual([0, 0, 1, 1]);
+});
+
+it('restores and clears recent text searches locally', async () => {
+  props.section = 'search';
+  mocks.recentSearches.mockResolvedValue('["Synthetic","42,-74"]');
+  await mount();
+  const recent = root.root.findByType('row');
+  await act(async () => recent.props.onPress());
+  expect(props.onQueryChange).toHaveBeenCalledWith('Synthetic');
+  await act(async () =>
+    root.root
+      .findAllByType('button')
+      .find((n) => n.props.label === 'Clear recent searches')!
+      .props.onPress(),
+  );
+  expect(mocks.saveRecentSearches).toHaveBeenCalledWith('[]');
+  expect(root.root.findAllByType('row')).toHaveLength(0);
+});
+
+it('moves Explore to decimal coordinates with a pin without recording them', async () => {
+  props.section = 'search';
+  props.query = '42.25, -73.5';
+  props.onOpenExplore = () => {
+    props = { ...props, section: 'explore' };
+    root.update(createElement(OutdoorMap, props));
+  };
+  await mount();
+  await act(async () => root.root.findByType('input').props.onSubmitEditing());
+  await act(async () => root.root.findByType('native-map').props.onDidFinishRenderingMapFully());
+  expect(mocks.jump).toHaveBeenLastCalledWith({ center: [-73.5, 42.25], zoom: 15 });
+  expect(root.root.findAllByType('source').some((n) => n.props.id === 'search-coordinate')).toBe(
+    true,
+  );
+  expect(mocks.saveRecentSearches).not.toHaveBeenCalled();
 });
 
 it('provides the approved three quick controls on Explore', async () => {

@@ -156,7 +156,7 @@ function AppContent({
   } | null>(null);
   const [query, setQuery] = useState('');
   const [placeFilter, setPlaceFilter] = useState<OutdoorPlaceFilter>('all');
-  const statePackages = useStatePackages(query, placeFilter);
+  const statePackages = useStatePackages();
   const [coverage, setCoverage] = useState<[number, number, number, number] | 'hike' | null>(null);
   const scroll = useRef<ScrollViewInstance>(null);
 

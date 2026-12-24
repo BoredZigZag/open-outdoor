@@ -83,6 +83,18 @@ public final class OpenOutdoorNativeSpikesModule: Module {
       }.prefix(60)
       return String(decoding: try JSONSerialization.data(withJSONObject: Array(matches)), as: UTF8.self)
     }.runOnQueue(statePackageQueue)
+    AsyncFunction("searchPlaces") { (payload: String) -> String in
+      try OpenOutdoorStatePackages.searchPlaces(payload, stores: [self.statePackageStore, self.privateStatePackageStore])
+    }.runOnQueue(statePackageQueue)
+    AsyncFunction("privateStatePackageDetail") { (id: String) -> String? in
+      try self.privateStatePackageStore.detail(id)
+    }.runOnQueue(statePackageQueue)
+    AsyncFunction("recentSearches") { () -> String in
+      try OpenOutdoorSearchHistory.read()
+    }.runOnQueue(mapDatasetQueue)
+    AsyncFunction("saveRecentSearches") { (payload: String) in
+      try OpenOutdoorSearchHistory.save(payload)
+    }.runOnQueue(mapDatasetQueue)
     AsyncFunction("statePackageDetail") { (id: String) -> String? in
       try self.statePackageStore.detail(id) ?? self.privateStatePackageStore.detail(id)
     }.runOnQueue(statePackageQueue)

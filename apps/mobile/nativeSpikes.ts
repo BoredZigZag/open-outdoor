@@ -139,6 +139,10 @@ interface OpenOutdoorNativeSpikesModule {
   readonly changeStatePackage: (state: string, action: string) => Promise<string>;
   readonly changePrivateStatePackage: (state: string, action: string) => Promise<string>;
   readonly searchStatePackages: (query: string, filter: OutdoorPlaceFilter) => Promise<string>;
+  readonly searchPlaces: (payload: string) => Promise<string>;
+  readonly privateStatePackageDetail: (id: string) => Promise<string | null>;
+  readonly recentSearches: () => Promise<string>;
+  readonly saveRecentSearches: (payload: string) => Promise<void>;
   readonly statePackageDetail: (id: string) => Promise<string | null>;
   readonly statePackagePlaces: (bounds: readonly number[]) => Promise<string>;
   readonly pickMapDataset: () => Promise<{
@@ -206,6 +210,11 @@ export const nativeSpikes = {
     module?.addListener?.('onLocationPermissionChange', (event) => listener(event.status)),
   statePackagesAvailable: typeof module?.loadStatePackages === 'function',
   statePackagePlacesAvailable: typeof module?.statePackagePlaces === 'function',
+  placeSearchAvailable: typeof module?.searchPlaces === 'function',
+  searchPlaces: (payload: string) => requiredModule().searchPlaces(payload),
+  privateStatePackageDetail: (id: string) => requiredModule().privateStatePackageDetail(id),
+  recentSearches: () => requiredModule().recentSearches(),
+  saveRecentSearches: (payload: string) => requiredModule().saveRecentSearches(payload),
   laptopPackagesAvailable: typeof module?.connectLaptopPackages === 'function',
   privateLaptopPackagesAvailable:
     typeof module?.connectPrivateLaptopPackages === 'function' &&

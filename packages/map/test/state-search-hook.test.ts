@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { act, create } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { OutdoorPlaceFilter } from '../src';
+import type { OutdoorPlaceFilter, InstalledStatePackage, PlaceSearch } from '../src';
 
 const native = vi.hoisted(() => ({
   statePackagesAvailable: true,
@@ -9,11 +9,14 @@ const native = vi.hoisted(() => ({
   laptopUpdatesAvailable: false,
   loadStatePackages: vi.fn(),
   searchStatePackages: vi.fn(),
+  placeSearchAvailable: false,
+  searchPlaces: vi.fn(),
 }));
 vi.mock('../../../apps/mobile/nativeSpikes', () => ({ nativeSpikes: native }));
 vi.mock('../../../apps/mobile/node_modules/react-native', () => ({ AppState: {} }));
-import { useStatePackages } from '../../../apps/mobile/useStatePackages';
-let service: ReturnType<typeof useStatePackages>;
+import { useStateSearch } from '../../../apps/mobile/useStateSearch';
+let service: ReturnType<typeof useStateSearch>;
+let packages: InstalledStatePackage[];
 let root: ReturnType<typeof create>;
 function Harness({
   query = 'Spring',
@@ -22,13 +25,22 @@ function Harness({
   query?: string;
   filter?: OutdoorPlaceFilter;
 }) {
-  service = useStatePackages(query, filter);
+  const search: PlaceSearch = {
+    query,
+    categories: filter === 'all' ? [] : [filter],
+    center: [-74, 42],
+    area: null,
+    miles: null,
+    source: 'all',
+  };
+  service = useStateSearch(packages, search);
   return null;
 }
 beforeEach(() => {
   vi.useFakeTimers();
   vi.resetAllMocks();
-  native.loadStatePackages.mockResolvedValue('[{"state":"NY","visible":true}]');
+  native.placeSearchAvailable = false;
+  packages = [{ state: 'NY', visible: true }] as InstalledStatePackage[];
   native.searchStatePackages.mockResolvedValue('[{"id":"synthetic-water"}]');
 });
 afterEach(async () => {
@@ -75,9 +87,10 @@ it('distinguishes pending, failed and empty searches and retries the same query'
 });
 
 it('skips native search when no healthy installed package is visible', async () => {
-  native.loadStatePackages.mockResolvedValueOnce(
-    '[{"visible":false},{"visible":true,"integrityError":true}]',
-  );
+  packages = [
+    { visible: false },
+    { visible: true, integrityError: true },
+  ] as InstalledStatePackage[];
   await act(async () => {
     root = create(createElement(Harness));
   });
@@ -101,4 +114,40 @@ it('ignores a delayed response from a previous category', async () => {
   await act(async () => root.update(createElement(Harness, { filter: 'campsite' })));
   await act(async () => release('[{"id":"old-water"}]'));
   expect(service.results).toEqual([]);
+});
+
+it('passes an empty query, area and all selected categories to installed package search and skips private-only requests', async () => {
+  native.placeSearchAvailable = true;
+  native.searchPlaces.mockResolvedValue('[]');
+  const search: PlaceSearch = {
+    query: '',
+    categories: ['water', 'campsite'],
+    source: 'all',
+    area: [-75, 40, -72, 44],
+    miles: null,
+    center: [-74, 42],
+  };
+  function Advanced({ source }: { source: PlaceSearch['source'] }) {
+    service = useStateSearch(packages, { ...search, source });
+    return null;
+  }
+  await act(async () => {
+    root = create(createElement(Advanced, { source: 'all' }));
+  });
+  await act(async () => vi.advanceTimersByTimeAsync(180));
+  expect(JSON.parse(native.searchPlaces.mock.calls[0]![0])).toEqual({
+    categories: search.categories,
+    center: search.center,
+    bounds: search.area,
+    terms: [],
+    source: 'all',
+  });
+  await act(async () => root.update(createElement(Advanced, { source: 'private' })));
+  await act(async () => vi.advanceTimersByTimeAsync(180));
+  expect(native.searchPlaces).toHaveBeenCalledOnce();
+  expect(service.searching).toBe(false);
+  packages = [{ state: 'NY', visible: true, channel: 'private' }] as InstalledStatePackage[];
+  await act(async () => root.update(createElement(Advanced, { source: 'private' })));
+  await act(async () => vi.advanceTimersByTimeAsync(180));
+  expect(JSON.parse(native.searchPlaces.mock.calls[1]![0]).source).toBe('private');
 });

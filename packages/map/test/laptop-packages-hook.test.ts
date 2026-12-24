@@ -76,7 +76,7 @@ const code = 'a'.repeat(32);
 let service: ReturnType<typeof useStatePackages>;
 let tree: ReturnType<typeof create> | undefined;
 function Harness() {
-  service = useStatePackages('');
+  service = useStatePackages();
   return createElement(LaptopPackages, { service });
 }
 async function mount() {

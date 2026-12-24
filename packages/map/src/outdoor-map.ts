@@ -59,6 +59,8 @@ export interface OutdoorCollection {
 }
 export interface OutdoorFeatureSummary {
   id: string;
+  /** State of the package that supplied a search match, when known. */
+  state?: string;
   properties: OutdoorFeatureProperties;
   bounds: [number, number, number, number];
 }

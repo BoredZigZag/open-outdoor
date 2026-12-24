@@ -12,7 +12,6 @@ import type {
   LaptopCatalog,
   LaptopStatePackage,
   LaptopTransferProgress,
-  OutdoorPlaceFilter,
 } from '@open-outdoor/map';
 import registry from '../../packages/map/src/assets/state-packages/US/loader-inventory.json';
 import { nativeSpikes } from './nativeSpikes';
@@ -22,7 +21,6 @@ interface StateDetail {
   readonly geometry: OutdoorFeature['geometry'] | null;
   readonly geometryLimited: boolean;
 }
-const emptyResults: OutdoorFeatureSummary[] = [];
 
 interface LaptopDownload {
   readonly entry: LaptopStatePackage;
@@ -32,28 +30,13 @@ interface LaptopDownload {
   readonly totalBytes: number;
 }
 
-export function useStatePackages(rawQuery: string, filter: OutdoorPlaceFilter = 'all') {
+export function useStatePackages() {
   const [publicPackages, setPublicPackages] = useState<InstalledStatePackage[]>([]);
   const [privatePackages, setPrivatePackages] = useState<InstalledStatePackage[]>([]);
   const packages = useMemo(
     () => [...publicPackages, ...privatePackages],
     [publicPackages, privatePackages],
   );
-  const [searchResult, setSearchResult] = useState<{
-    query: string;
-    filter: OutdoorPlaceFilter;
-    packages: readonly InstalledStatePackage[];
-    features: OutdoorFeatureSummary[];
-    failed: boolean;
-  } | null>(null);
-  const query = rawQuery.trim();
-  const currentSearch =
-    searchResult?.query === query &&
-    searchResult.filter === filter &&
-    searchResult.packages === packages
-      ? searchResult
-      : null;
-  const results = currentSearch?.features ?? emptyResults;
   const [detail, setDetail] = useState<StateDetail | null>(null);
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -168,41 +151,13 @@ export function useStatePackages(rawQuery: string, filter: OutdoorPlaceFilter = 
     };
   }, []);
 
-  const canSearch =
-    ready && !!query && packages.some((entry) => entry.visible && !entry.integrityError);
-  useEffect(() => {
-    let cancelled = false;
-    if (!canSearch || currentSearch) return;
-    const timer = setTimeout(() => {
-      void nativeSpikes
-        .searchStatePackages(query, filter)
-        .then((payload) => {
-          if (cancelled) return;
-          const features = JSON.parse(payload);
-          if (!Array.isArray(features)) throw new Error('Invalid search results');
-          setSearchResult({ query, filter, packages, features, failed: false });
-        })
-        .catch(() => {
-          if (!cancelled)
-            setSearchResult({
-              query,
-              filter,
-              packages,
-              features: emptyResults,
-              failed: true,
-            });
-        });
-    }, 180);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [query, filter, canSearch, packages, currentSearch]);
-
-  async function select(id: string): Promise<OutdoorFeatureSummary | null> {
+  async function select(id: string, privateMatch = false): Promise<OutdoorFeatureSummary | null> {
     const request = ++detailRequest.current;
     try {
-      const payload = await nativeSpikes.statePackageDetail(id);
+      const payload =
+        privateMatch && nativeSpikes.placeSearchAvailable
+          ? await nativeSpikes.privateStatePackageDetail(id)
+          : await nativeSpikes.statePackageDetail(id);
       if (!mounted.current || request !== detailRequest.current) return null;
       const next = payload ? (JSON.parse(payload) as StateDetail) : null;
       setDetail(next);
@@ -463,10 +418,6 @@ export function useStatePackages(rawQuery: string, filter: OutdoorPlaceFilter = 
   return {
     packages,
     privateLaptopAvailable: nativeSpikes.privateLaptopPackagesAvailable === true,
-    results,
-    searching: canSearch && !currentSearch,
-    searchFailed: currentSearch?.failed ?? false,
-    retrySearch: () => setSearchResult(null),
     detail,
     ready,
     busy,
