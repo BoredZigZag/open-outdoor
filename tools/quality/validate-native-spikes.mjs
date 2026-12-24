@@ -173,6 +173,7 @@ if (
 for (const functionName of [
   'sealTrackingSession',
   'loadPrivateSnapshot',
+  'shareHikeFile',
   'commitPrivateSnapshot',
   'commitTrackingSnapshot',
   'trackingCheckpoint',

@@ -19,7 +19,6 @@ import {
 import {
   AppearanceContext,
   ProductButton as AccessibleButton,
-  OriginBadge,
   ProductMetric,
   ProductHeader,
   ProductChoices,
@@ -29,7 +28,13 @@ import {
   usePalette,
 } from './ProductComponents';
 
-import { recordedHikeDisplay, storedHikeObservations } from '@open-outdoor/recorder';
+import {
+  recordedHikeDisplay,
+  storedHikeObservations,
+  type RecordedHikeDisplay,
+} from '@open-outdoor/recorder';
+import { exportHikeTrack } from '@open-outdoor/import-export';
+import { HikeRecap } from './HikeRecap';
 
 import type { PlaceJournalEntry, RecordedActivity } from '@open-outdoor/storage';
 import type { OutdoorPlaceFilter } from '@open-outdoor/map';
@@ -47,6 +52,7 @@ import {
   type ScrollViewInstance,
   StyleSheet,
   useColorScheme,
+  useWindowDimensions,
   View,
 } from 'react-native';
 
@@ -124,6 +130,7 @@ function AppContent({
   onAppearance: (value: Appearance | null) => void;
 }) {
   const palette = usePalette();
+  const { width, fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const locationAccess = useLocationAccess();
 
@@ -140,8 +147,13 @@ function AppContent({
     'index' | 'maps' | 'appearance' | 'recording' | 'about' | 'advanced'
   >('index');
   const [libraryPage, setLibraryPage] = useState<'hikes' | 'places'>('hikes');
+  const [showHikeMaps, setShowHikeMaps] = useState(false);
   const [savedPlace, setSavedPlace] = useState<{ id: string; name: string } | null>(null);
   const [finishReview, setFinishReview] = useState(false);
+  const [recap, setRecap] = useState<{
+    hike: Pick<RecordedActivity, 'id' | 'name' | 'startedAt' | 'mode'>;
+    display: RecordedHikeDisplay;
+  } | null>(null);
   const [query, setQuery] = useState('');
   const [placeFilter, setPlaceFilter] = useState<OutdoorPlaceFilter>('all');
   const statePackages = useStatePackages(query, placeFilter);
@@ -233,16 +245,73 @@ function AppContent({
     setCaptureView({ ...captureMetadata.current, state, display });
   }
 
-  async function showSavedCapture(id: string): Promise<void> {
+  function openRecap(activity: RecordedActivity, display: RecordedHikeDisplay) {
+    const { id, name, startedAt, mode } = activity;
+    setRecap({ hike: { id, name, startedAt, mode }, display });
+  }
+
+  function reviewSavedHike(id: string) {
+    if (!application || recorderState !== 'idle' || captureOperation.current) return;
+    const activity = application.repository.activityFor(id);
+    if (activity?.lifecycle !== 'finished') return;
+    openRecap(
+      activity,
+      recordedHikeDisplay(
+        storedHikeObservations(activity),
+        application.repository.latestRevisionFor(id),
+      ),
+    );
+  }
+
+  function showSavedCapture(id: string) {
     if (!application || recorderState !== 'idle' || captureOperation.current) return;
 
     const activity = application.repository.activityFor(id);
     if (activity?.lifecycle !== 'finished') return;
+    setRecap(null);
     const display = showStoredCapture(application, activity, 'saved');
     setCoverage(display.bounds ? 'hike' : null);
     setSection('explore');
 
     setStatus('Saved private hike opened on the map.');
+  }
+
+  async function recapAction<T>(operation: (app: MobileApplication, id: string) => Promise<T>) {
+    if (!application || !recap || recorderState !== 'idle' || captureOperation.current)
+      throw new Error('Wait for the current operation to finish.');
+    captureOperation.current = true;
+    setCaptureBusy(true);
+    try {
+      return await operation(application, recap.hike.id);
+    } finally {
+      captureOperation.current = false;
+      setCaptureBusy(false);
+    }
+  }
+
+  function renameHike(name: string) {
+    return recapAction(async (app, id) => {
+      await app.renameSavedHike(id, name);
+      setLibrary(app.repository.listFinishedHikes());
+      setRecap((current) =>
+        current && current.hike.id === id
+          ? { ...current, hike: { ...current.hike, name } }
+          : current,
+      );
+      if (captureMetadata.current?.id === id) {
+        captureMetadata.current = { ...captureMetadata.current, name };
+        setCaptureView((current) => (current?.id === id ? { ...current, name } : current));
+      }
+    });
+  }
+
+  function exportHike(format: 'gpx' | 'geojson', trim: boolean) {
+    return recapAction(async (app, id) => {
+      const hike = app.repository.activityFor(id);
+      if (hike?.lifecycle !== 'finished') throw new Error('Saved hike not found.');
+      const payload = exportHikeTrack(storedHikeObservations(hike), format, trim);
+      return nativeSpikes.shareHikeFile(format, payload);
+    });
   }
 
   function openTrackMap() {
@@ -251,6 +320,45 @@ function AppContent({
       setCoverage(captureView.display.bounds || recorderState === 'recording' ? 'hike' : null);
     }
     setSection('explore');
+  }
+
+  function clearSavedHike() {
+    if (captureView?.state !== 'saved' || captureView.id !== captureMetadata.current?.id) return;
+    const plan = captureView.plannedFeatureId;
+    if (plan && map.getSnapshot().selectedFeatureId === plan) map.setSelectedFeature(null);
+    captureMetadata.current = null;
+    setCaptureView(null);
+    map.setActiveTrack([]);
+    setCoverage(null);
+  }
+
+  async function deleteHike(id: string) {
+    if (!application || recorderState !== 'idle' || captureOperation.current) return;
+    captureOperation.current = true;
+    setCaptureBusy(true);
+    try {
+      await application.deleteSavedHike(id);
+      setLibrary(application.repository.listFinishedHikes());
+      setRecap((current) => (current?.hike.id === id ? null : current));
+      if (captureMetadata.current?.id === id) clearSavedHike();
+      setStatus('Saved hike deleted.');
+    } catch (error) {
+      Alert.alert('Could not delete hike', errorMessage(error));
+    } finally {
+      captureOperation.current = false;
+      setCaptureBusy(false);
+    }
+  }
+
+  function confirmDeleteHike(hike: (typeof library)[number]) {
+    Alert.alert(
+      'Delete saved hike?',
+      `“${hike.name}” from ${new Date(hike.startedAt).toLocaleString()} and its GPS track will be permanently deleted from this device.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete hike', style: 'destructive', onPress: () => deleteHike(hike.id) },
+      ],
+    );
   }
 
   async function drainPausedCapture(): Promise<void> {
@@ -470,12 +578,13 @@ function AppContent({
 
       const summary = await application.recorder.finish();
 
-      showStoredCapture(application, summary.activity, 'saved');
+      const display = showStoredCapture(application, summary.activity, 'saved');
 
       setLibrary(application.repository.listFinishedHikes());
 
       setRecorderState('idle');
       setFinishReview(false);
+      openRecap(summary.activity, display);
       setStatus(
         'Activity saved locally. Distance ' +
           summary.distanceM.toFixed(0) +
@@ -710,6 +819,8 @@ function AppContent({
     },
     onRecover: () => recover(),
     onDiscard: confirmDiscard,
+    onCloseSaved: clearSavedHike,
+    onReviewSaved: reviewSavedHike,
   };
   const openSettings = () => {
     setSettingsPage('index');
@@ -828,35 +939,48 @@ function AppContent({
             initialNumToRender={3}
             maxToRenderPerBatch={3}
             windowSize={5}
-            contentContainerStyle={[styles.container, { gap: 16 }]}
+            contentContainerStyle={[styles.container, { gap: showHikeMaps ? 16 : 4 }]}
             ListHeaderComponent={
-              <View style={{ gap: 16 }}>
-                <ProductHeader title="Saved" onSettings={openSettings} />
+              <View style={{ paddingBottom: 8 }}>
+                <ProductHeader
+                  title="Saved"
+                  onSettings={openSettings}
+                  action={
+                    <AccessibleButton
+                      label={showHikeMaps ? 'List' : 'Maps'}
+                      {...(width / fontScale >= 360
+                        ? { icon: showHikeMaps ? ('list' as const) : ('map' as const) }
+                        : {})}
+                      hint={
+                        showHikeMaps
+                          ? 'Switch to a compact hike list'
+                          : 'Show larger maps for each hike'
+                      }
+                      onPress={() => setShowHikeMaps(!showHikeMaps)}
+                    />
+                  }
+                />
                 {savedTabs}
               </View>
             }
-            renderItem={({ item, index }) => (
-              <View style={{ gap: 12 }}>
-                {index === 1 ? (
-                  <Text accessibilityRole="header" style={{ fontFamily: 'Georgia', fontSize: 23 }}>
-                    Earlier hikes
-                  </Text>
-                ) : null}
-                <JournalHero
-                  activity={item}
-                  newest={index === 0}
-                  repository={application.repository}
-                  disabled={active || recorderState === 'recoverable' || captureBusy}
-                  onPress={() => showSavedCapture(item.id)}
-                />
-              </View>
+            renderItem={({ item }) => (
+              <JournalHero
+                activity={item}
+                showMap={showHikeMaps}
+                repository={application.repository}
+                disabled={active || recorderState === 'recoverable' || captureBusy}
+                onPress={() => reviewSavedHike(item.id)}
+                onDelete={() => confirmDeleteHike(item)}
+              />
             )}
             ListFooterComponent={
-              <View style={{ gap: 4 }}>
+              <View style={{ gap: 4, paddingTop: 12 }}>
                 <Text style={{ color: palette.muted, fontSize: 14 }}>Saved on this device</Text>
-                <Text style={{ color: palette.muted, fontSize: 12 }}>
-                  Protomaps © OpenStreetMap contributors
-                </Text>
+                {showHikeMaps ? (
+                  <Text style={{ color: palette.muted, fontSize: 12 }}>
+                    Protomaps © OpenStreetMap contributors
+                  </Text>
+                ) : null}
               </View>
             }
           />
@@ -1112,66 +1236,89 @@ function AppContent({
         ) : null}
       </ProductSheet>
       <ProductSheet
-        title="Save hike"
-        visible={finishReview && active}
-        onClose={() => setFinishReview(false)}
+        {...(recap ? {} : { title: 'Save hike' })}
+        visible={!!recap || (finishReview && active)}
+        onClose={() => {
+          if (captureOperation.current) return;
+          setRecap(null);
+          setFinishReview(false);
+        }}
       >
-        <OriginBadge origin="user" />
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
-          <ProductMetric
-            label="Distance"
-            value={
-              captureView?.display.route
-                ? `${(captureView.display.route.distanceM / 1000).toFixed(1)} km`
-                : null
-            }
+        {recap ? (
+          <HikeRecap
+            key={recap.hike.id}
+            hike={recap.hike}
+            display={recap.display}
+            busy={captureBusy}
+            onRename={renameHike}
+            onExport={exportHike}
+            onDelete={() => confirmDeleteHike(recap.hike)}
+            onMap={() => showSavedCapture(recap.hike.id)}
+            onDone={() => setRecap(null)}
           />
-          <ProductMetric
-            label="Time"
-            value={recordingTime(captureView?.display.recordedSeconds ?? 0)}
-          />
-        </View>
-        <Text>
-          {recorderState === 'stopped'
-            ? 'Recording stopped. Retry saving or discard this hike.'
-            : 'Save this hike on your device.'}
-        </Text>
-        <AccessibleButton
-          label="Save hike"
-          hint={
-            recorderState === 'stopped'
-              ? 'Retry saving this private activity'
-              : 'Stop sensors and save this private activity'
-          }
-          primary
-          disabled={captureBusy}
-          onPress={finish}
-        />
-        <AccessibleButton
-          label={
-            recorderState === 'stopped'
-              ? 'Back'
-              : recorderState === 'paused'
-                ? 'Keep paused'
-                : 'Keep recording'
-          }
-          hint={
-            recorderState === 'stopped'
-              ? 'Return to retry saving later'
-              : 'Return without stopping or saving'
-          }
-          disabled={captureBusy}
-          onPress={() => setFinishReview(false)}
-        />
-        <AccessibleButton
-          label="Discard hike…"
-          hint="Ask for confirmation before deleting this recording without saving"
-          destructive
-          disabled={captureBusy}
-          onPress={confirmDiscard}
-        />
-        {status.includes('failed') ? <Text accessibilityLiveRegion="polite">{status}</Text> : null}
-        <RecordedPathPreview display={captureView?.display ?? null} />
+        ) : (
+          <>
+            {captureView?.display.coordinates.length ? (
+              <RecordedPathPreview display={captureView.display} height={136} />
+            ) : (
+              <Text>No GPS positions recorded.</Text>
+            )}
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
+              <ProductMetric
+                label="Distance"
+                value={
+                  captureView?.display.route
+                    ? `${(captureView.display.route.distanceM / 1000).toFixed(1)} km`
+                    : null
+                }
+              />
+              <ProductMetric
+                label="Time"
+                value={recordingTime(captureView?.display.recordedSeconds ?? 0)}
+              />
+            </View>
+            {recorderState === 'stopped' ? (
+              <Text>Recording stopped. Retry saving or discard this hike.</Text>
+            ) : null}
+            <AccessibleButton
+              label="Save hike"
+              hint={
+                recorderState === 'stopped'
+                  ? 'Retry saving this private activity'
+                  : 'Stop sensors and save this private activity'
+              }
+              primary
+              disabled={captureBusy}
+              onPress={finish}
+            />
+            <AccessibleButton
+              label={
+                recorderState === 'stopped'
+                  ? 'Back'
+                  : recorderState === 'paused'
+                    ? 'Keep paused'
+                    : 'Keep recording'
+              }
+              hint={
+                recorderState === 'stopped'
+                  ? 'Return to retry saving later'
+                  : 'Return without stopping or saving'
+              }
+              disabled={captureBusy}
+              onPress={() => setFinishReview(false)}
+            />
+            <AccessibleButton
+              label="Discard hike…"
+              hint="Ask for confirmation before deleting this recording without saving"
+              destructive
+              disabled={captureBusy}
+              onPress={confirmDiscard}
+            />
+            {status.includes('failed') ? (
+              <Text accessibilityLiveRegion="polite">{status}</Text>
+            ) : null}
+          </>
+        )}
       </ProductSheet>
     </View>
   );

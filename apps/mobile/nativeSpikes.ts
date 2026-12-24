@@ -141,6 +141,7 @@ interface OpenOutdoorNativeSpikesModule {
   } | null>;
   readonly loadMapDatasets: () => Promise<string | null>;
   readonly saveMapDatasets: (payload: string) => Promise<void>;
+  readonly shareHikeFile: (format: 'gpx' | 'geojson', payload: string) => Promise<boolean>;
   readonly policyVersion: number;
   readonly phase0DiagnosticsEnabled: boolean;
   readonly requestAlwaysAuthorization: () => Promise<void>;
@@ -234,6 +235,8 @@ export const nativeSpikes = {
   pickMapDataset: () => requiredModule().pickMapDataset(),
   loadMapDatasets: (): Promise<string | null> => requiredModule().loadMapDatasets(),
   saveMapDatasets: (payload: string): Promise<void> => requiredModule().saveMapDatasets(payload),
+  shareHikeFile: (format: 'gpx' | 'geojson', payload: string) =>
+    requiredModule().shareHikeFile(format, payload),
   available: module !== null,
   loadError: module === null ? unavailableMessage : null,
   policyVersion: module?.policyVersion ?? null,

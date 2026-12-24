@@ -18,7 +18,7 @@ export function ProductSheet({
   onDismiss,
   children,
 }: {
-  title: string;
+  title?: string;
   visible: boolean;
   onClose: () => void;
   onDismiss?: () => void;
@@ -56,7 +56,7 @@ export function ProductSheet({
                   marginTop: 8,
                 }}
               />
-              <ProductHeader title={title} onBack={onClose} />
+              {title ? <ProductHeader title={title} onBack={onClose} /> : null}
             </View>
             <ScrollView
               ref={scroll}

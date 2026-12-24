@@ -676,12 +676,22 @@ export function ProductHeader({
 }) {
   const p = usePalette();
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12 }}>
+    <View
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        paddingVertical: 12,
+        flexWrap: action ? 'wrap' : 'nowrap',
+      }}
+    >
       {onBack ? <ProductIconButton icon="back" label="Back" onPress={onBack} /> : null}
       <Text
         accessibilityRole="header"
         style={{
-          flex: 1,
+          flexGrow: 1,
+          flexShrink: 1,
+          flexBasis: action ? 'auto' : 0,
           color: p.text,
           fontSize: onBack ? 29 : t.type.display,
           letterSpacing: -1,

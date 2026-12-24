@@ -1,5 +1,9 @@
 import { assertCoordinate, type Coordinate } from '@open-outdoor/shared';
-import { geodesicDistanceM } from '@open-outdoor/tracking';
+import {
+  geodesicDistanceM,
+  normalizeObservations,
+  type TrackObservation,
+} from '@open-outdoor/tracking';
 
 export const DEFAULT_IMPORT_LIMITS = {
   maximumBytes: 50 * 1024 * 1024,
@@ -337,6 +341,84 @@ export function exportGeoJson(
     properties: options.includeName && route.name !== null ? { name: route.name } : {},
     geometry: { type: 'LineString', coordinates },
   });
+}
+
+// Count only recorded distance, even when the trim spans a pause or a GPS gap.
+function trimTrackStart(legs: Coordinate[][], remaining: number): Coordinate[][] {
+  for (let i = 0; i < legs.length; i++) {
+    if (remaining <= 0) return legs.slice(i);
+    const leg = legs[i]!;
+    for (let j = 1; j < leg.length; j++) {
+      const a = leg[j - 1]!,
+        b = leg[j]!;
+      const length = geodesicDistanceM(a, b);
+      if (length > remaining) {
+        const start = interpolateCoordinate(a, b, remaining / length);
+        return [[start, ...leg.slice(j)], ...legs.slice(i + 1)];
+      }
+      remaining -= length;
+    }
+  }
+  return [];
+}
+
+/** Use the full recording, never its downsampled thumbnail. Omit names, time and sensor metadata. */
+export function exportHikeTrack(
+  observations: readonly TrackObservation[],
+  format: 'gpx' | 'geojson',
+  trimEndpoints = true,
+): string {
+  let legs: Coordinate[][] = [];
+  let prior: TrackObservation | undefined;
+  for (const point of normalizeObservations(observations).ordered) {
+    if (point.paused || point.horizontalAccuracyM > 50) {
+      prior = undefined;
+      continue;
+    }
+    if (
+      !prior ||
+      prior.sequence + 1 !== point.sequence ||
+      (prior.segment ?? 1) !== (point.segment ?? 1)
+    )
+      legs.push([]);
+    legs.at(-1)!.push(point.coordinate);
+    prior = point;
+  }
+  if (!legs.length)
+    throw new RouteFileError('NO_USABLE_GEOMETRY', 'No recorded positions to export.');
+  if (trimEndpoints) {
+    const reverse = (parts: Coordinate[][]) => parts.reverse().map((part) => part.reverse());
+    const { endpointTrimM } = privacyFirstExportOptions;
+    legs = reverse(trimTrackStart(reverse(trimTrackStart(legs, endpointTrimM)), endpointTrimM));
+    if (!legs.some((leg) => leg.length > 1))
+      throw new RouteFileError(
+        'NO_USABLE_GEOMETRY',
+        'This hike is too short to trim. Turn off trimming to export the full track.',
+      );
+  }
+  if (format === 'geojson') {
+    return JSON.stringify({
+      type: 'FeatureCollection',
+      features: legs.map((leg) => ({
+        type: 'Feature',
+        properties: {},
+        geometry:
+          leg.length === 1
+            ? { type: 'Point', coordinates: leg[0] }
+            : { type: 'LineString', coordinates: leg },
+      })),
+    });
+  }
+  const position = ([lon, lat]: Coordinate) => `lat="${lat}" lon="${lon}"`;
+  const waypoints = legs
+    .filter((leg) => leg.length === 1)
+    .map((leg) => `<wpt ${position(leg[0]!)}/>`)
+    .join('');
+  const segments = legs
+    .filter((leg) => leg.length > 1)
+    .map((leg) => `<trkseg>${leg.map((point) => `<trkpt ${position(point)}/>`).join('')}</trkseg>`)
+    .join('');
+  return `<?xml version="1.0" encoding="UTF-8"?><gpx xmlns="http://www.topografix.com/GPX/1/1" version="1.1" creator="Open Outdoor">${waypoints}${segments ? `<trk>${segments}</trk>` : ''}</gpx>`;
 }
 
 export function photoExportPolicy(options: ExportPrivacyOptions = privacyFirstExportOptions): {

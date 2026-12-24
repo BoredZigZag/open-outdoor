@@ -140,6 +140,8 @@ export interface MobileApplication {
   readonly recorder: RecorderCoordinator;
   readonly map: OutdoorMapAdapter;
   readonly placeJournal: PlaceJournalService;
+  readonly deleteSavedHike: (id: string) => Promise<void>;
+  readonly renameSavedHike: (id: string, name: string) => Promise<void>;
 }
 
 /**
@@ -157,7 +159,31 @@ export async function createMobileApplication(
   const stored = await nativeSpikes.loadPrivateSnapshot();
   const snapshot = stored === null ? undefined : (JSON.parse(stored) as PrivateDatabaseSnapshot);
   const repository = new InMemoryPrivateRepository(snapshot);
-  const { persistence, placeJournal } = createPrivatePersistence(repository, nativeSpikes);
+  const { persistence, placeJournal, deleteSavedHike, renameSavedHike } = createPrivatePersistence(
+    repository,
+    nativeSpikes,
+  );
   const recorder = new RecorderCoordinator(new NativeTrackerAdapter(), repository, persistence);
-  return { repository, recorder, map, placeJournal };
+  function checkLibraryAccess() {
+    const state = recorder.stateMachine.state;
+    if (recorder.finishPending || (state.kind !== 'idle' && state.kind !== 'finished'))
+      throw new Error('Finish the current recording first');
+    return state;
+  }
+  return {
+    repository,
+    recorder,
+    map,
+    placeJournal,
+    async renameSavedHike(id, name) {
+      checkLibraryAccess();
+      await renameSavedHike(id, name);
+    },
+    async deleteSavedHike(id) {
+      const state = checkLibraryAccess();
+      await deleteSavedHike(id);
+      if (state.kind === 'finished' && id === `activity-${state.sessionId}`)
+        recorder.stateMachine.discard(state.sessionId);
+    },
+  };
 }

@@ -652,12 +652,16 @@ export function OutdoorMap({
   const [capturedSample, setCapturedSample] = useState<number | null>(null);
 
   const captured = capture.view;
+  const showCapture =
+    !!captured &&
+    (captured.state !== 'saved' || !selected || selected.id === captured.plannedFeatureId);
+  const reviewingSaved = showCapture && captured?.state === 'saved' && graphic === 'recorded';
 
   useEffect(() => {
     setCapturedSample(null);
 
     if (captured) setGraphic('recorded');
-  }, [captured?.id]);
+  }, [captured?.id, captured?.state === 'saved' ? captured : null]);
 
   const capturedProfilePoint =
     capturedSample === null ? undefined : captured?.display.route?.samples[capturedSample];
@@ -721,7 +725,7 @@ export function OutdoorMap({
                 ]
               : []),
 
-            ...((!captured || graphic === 'planned') &&
+            ...((!showCapture || graphic === 'planned') &&
             selectedHikeSample !== null &&
             selectedHike.samples[selectedHikeSample]
               ? [
@@ -746,7 +750,7 @@ export function OutdoorMap({
         : [],
     }),
 
-    [selectedHike, selectedHikeSample, captured?.id, graphic, palette.route],
+    [selectedHike, selectedHikeSample, showCapture, graphic, palette.route],
   );
 
   const selectedProperties = selected?.properties;
@@ -1736,7 +1740,7 @@ export function OutdoorMap({
                   {statePlaces.error || 'Zoom in for more places.'}
                 </Text>
               ) : null}
-              {selected ? (
+              {selected && !reviewingSaved ? (
                 <>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                     <View style={{ flex: 1, gap: 5 }}>
@@ -1786,18 +1790,42 @@ export function OutdoorMap({
                   </View>
                 </>
               ) : captured ? (
-                <ProductRow
-                  title={captured.name}
-                  subtitle={
-                    captured.display.bounds
-                      ? `${captured.state} · Private`
-                      : captured.state === 'recording'
-                        ? 'Waiting for GPS'
-                        : 'No usable GPS positions'
-                  }
-                  icon="track"
-                  onPress={() => setSheet('detail')}
-                />
+                <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                  <View style={{ flex: 1 }}>
+                    <ProductRow
+                      title={captured.name}
+                      subtitle={
+                        captured.display.bounds
+                          ? captured.state === 'saved' && captured.display.route
+                            ? `${(captured.display.route.distanceM / 1000).toFixed(1)} km · ${Math.round(captured.display.recordedSeconds / 60)} min`
+                            : `${captured.state} · Private`
+                          : captured.state === 'recording'
+                            ? 'Waiting for GPS'
+                            : 'No usable GPS positions'
+                      }
+                      icon="track"
+                      onPress={() =>
+                        captured.state === 'saved'
+                          ? capture.onReviewSaved(captured.id)
+                          : setSheet('detail')
+                      }
+                    />
+                  </View>
+                  {captured.state === 'saved' ? (
+                    <>
+                      <ProductIconButton
+                        label="Track profile and plan"
+                        icon="explore"
+                        onPress={() => setSheet('detail')}
+                      />
+                      <ProductIconButton
+                        label="Close saved hike"
+                        icon="close"
+                        onPress={capture.onCloseSaved}
+                      />
+                    </>
+                  ) : null}
+                </View>
               ) : (
                 <>
                   <Text
@@ -1849,7 +1877,7 @@ export function OutdoorMap({
           }
         }}
       >
-        {sheet === 'detail' && selected && (
+        {sheet === 'detail' && selected && !reviewingSaved && (
           <View style={{ gap: 16 }}>
             <VisitorSummary place={selected.properties} />
             <View
@@ -1872,7 +1900,7 @@ export function OutdoorMap({
               {selected.properties.unit || selected.properties.category}
             </Text>
 
-            {selectedHike && (!captured || graphic === 'planned') ? (
+            {selectedHike && (!showCapture || graphic === 'planned') ? (
               <HikeDetails
                 key={selected.id}
 
@@ -2084,74 +2112,65 @@ export function OutdoorMap({
           </View>
         )}
 
-        {sheet === 'detail' && (selectedHike || captured || capture.state !== 'idle') ? (
-          <ProductCard title="Hike">
-            <HikeCaptureControls
-              capture={{
-                ...capture,
-                onFinish: async () => {
-                  if (Platform.OS === 'ios') {
-                    pendingFinish.current = true;
+        {sheet === 'detail' && (selectedHike || showCapture || capture.state !== 'idle') ? (
+          <View style={{ gap: 12 }}>
+            {!reviewingSaved ? (
+              <HikeCaptureControls
+                capture={{
+                  ...capture,
+                  view: showCapture ? captured : null,
+                  onFinish: async () => {
+                    if (Platform.OS === 'ios') {
+                      pendingFinish.current = true;
+                      setSheet(null);
+                      return null;
+                    }
                     setSheet(null);
-                    return null;
-                  }
-                  setSheet(null);
-                  return capture.onFinish();
-                },
-              }}
+                    return capture.onFinish();
+                  },
+                }}
 
-              plan={
-                selectedHike && selected
-                  ? { id: selected.id, name: selected.properties.name }
-                  : undefined
-              }
-            />
+                plan={
+                  selectedHike && selected
+                    ? { id: selected.id, name: selected.properties.name }
+                    : undefined
+                }
+              />
+            ) : null}
 
-            {captured ? (
+            {showCapture && captured ? (
               <>
-                <Text style={{ fontWeight: '700' }}>
-                  {captured.name} · {captured.state} · private on-device
-                </Text>
+                {capturePlan || selectedHike ? (
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                    <ProductButton
+                      variant="segment"
+                      label="Recorded"
 
-                <Text>Solid: recorded. Dashed: planned. GPS: {captured.display.gpsQuality}.</Text>
+                      hint="Show your captured path statistics and sensor elevation chart"
 
-                <Text>
-                  Elevation source:{' '}
-                  {captured.display.elevationConfidence === 'barometer-fused'
-                    ? 'Filtered barometer, with GPS calibration where available'
-                    : captured.display.elevationConfidence === 'gps'
-                      ? 'Filtered GPS (lower confidence)'
-                      : 'Waiting for usable elevations'}
-                  .
-                </Text>
+                      selected={graphic === 'recorded'}
 
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                  <ProductButton
-                    label="Recorded"
+                      onPress={() => setGraphic('recorded')}
+                    />
 
-                    hint="Show your captured path statistics and sensor elevation chart"
+                    <ProductButton
+                      variant="segment"
+                      label="Planned"
 
-                    selected={graphic === 'recorded'}
+                      hint="Restore the associated expected path and its terrain profile"
 
-                    onPress={() => setGraphic('recorded')}
-                  />
+                      selected={graphic === 'planned'}
 
-                  <ProductButton
-                    label="Planned"
+                      disabled={captured.plannedFeatureId ? !capturePlan : !selectedHike}
 
-                    hint="Restore the associated expected path and its terrain profile"
+                      onPress={() => {
+                        if (capturePlan) adapter.setSelectedFeature(capturePlan.id);
 
-                    selected={graphic === 'planned'}
-
-                    disabled={captured.plannedFeatureId ? !capturePlan : !selectedHike}
-
-                    onPress={() => {
-                      if (capturePlan) adapter.setSelectedFeature(capturePlan.id);
-
-                      setGraphic('planned');
-                    }}
-                  />
-                </View>
+                        setGraphic('planned');
+                      }}
+                    />
+                  </View>
+                ) : null}
 
                 {captured.plannedFeatureId && !capturePlan ? (
                   <Text>
@@ -2160,18 +2179,7 @@ export function OutdoorMap({
                   </Text>
                 ) : null}
 
-                {last ? (
-                  <ProductButton
-                    icon="location"
-                    label="Last recorded position"
-                    hint="Show the latest durable point without starting sensors"
-                    onPress={() => {
-                      moveCameraTo([last[0], last[1], last[0], last[1]]);
-                      setSheet(null);
-                    }}
-                  />
-                ) : null}
-                {graphic === 'recorded' ? (
+                {graphic === 'recorded' || !selectedHike ? (
                   captured.display.route ? (
                     <HikeDetails
                       key={captured.id}
@@ -2196,9 +2204,33 @@ export function OutdoorMap({
                     </Text>
                   )
                 ) : null}
+                <ProductDisclosure title="Recording details" icon="signal">
+                  <Text>GPS quality · {captured.display.gpsQuality}</Text>
+                  <Text>
+                    {captured.display.elevationConfidence === 'barometer-fused'
+                      ? 'Filtered barometer with GPS calibration where available'
+                      : captured.display.elevationConfidence === 'gps'
+                        ? 'Filtered GPS elevation (lower confidence)'
+                        : 'No usable elevation data'}
+                  </Text>
+                  {capturePlan || selectedHike ? (
+                    <Text>Solid lines show your recording. Dashed lines show the plan.</Text>
+                  ) : null}
+                  {last ? (
+                    <ProductButton
+                      icon="location"
+                      label="Last recorded position"
+                      hint="Show the latest durable point without starting sensors"
+                      onPress={() => {
+                        moveCameraTo([last[0], last[1], last[0], last[1]]);
+                        setSheet(null);
+                      }}
+                    />
+                  ) : null}
+                </ProductDisclosure>
               </>
             ) : null}
-          </ProductCard>
+          </View>
         ) : null}
         {sheet === 'note' && selected ? (
           <PlaceNote
