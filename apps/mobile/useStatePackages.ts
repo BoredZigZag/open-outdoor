@@ -175,8 +175,24 @@ export function useStatePackages() {
     }
   }
 
-  function applyPackages(payload: string, channel: InstalledStatePackage['channel'] = 'public') {
+  function applyPackages(
+    payload: string,
+    channel: InstalledStatePackage['channel'] = 'public',
+    expected?: LaptopStatePackage,
+  ) {
     const installed = JSON.parse(payload) as InstalledStatePackage[];
+    if (
+      !Array.isArray(installed) ||
+      installed.some((item) => !item || (item.channel ?? 'public') !== channel) ||
+      (expected &&
+        !installed.some(
+          (item) =>
+            item.state === expected.state &&
+            item.sha256 === expected.sha256 &&
+            !item.integrityError,
+        ))
+    )
+      throw new Error('Could not confirm the installed packages. Reconnect and retry.');
     detailRequest.current++;
     setDetail(null);
     if (channel === 'private') setPrivatePackages(installed);
@@ -206,17 +222,31 @@ export function useStatePackages() {
     }
   }
 
-  const laptopRows = (laptopCatalog?.packages ?? []).map((entry) => {
-    const current = (laptopCatalog?.channel === 'private' ? privatePackages : publicPackages).find(
-      (item) => item.state === entry.state,
-    );
-    const installed = current?.sha256 === entry.sha256 && !current.integrityError;
-    return { entry, current, installed, eligible: !installed && !entry.requiresTrust };
-  });
-  const available = laptopRows.filter((row) => row.eligible).map((row) => row.entry);
+  const channelPackages = laptopCatalog?.channel === 'private' ? privatePackages : publicPackages;
+  const { laptopRows, available } = useMemo(() => {
+    const byState = new Map(channelPackages.map((item) => [item.state, item]));
+    const laptopRows = (laptopCatalog?.packages ?? []).map((entry) => {
+      const current = byState.get(entry.state);
+      const installed = current?.sha256 === entry.sha256 && !current.integrityError;
+      return { entry, current, installed, eligible: !installed && !entry.requiresTrust };
+    });
+    return {
+      laptopRows,
+      available: laptopRows.filter((row) => row.eligible).map((row) => row.entry),
+    };
+  }, [laptopCatalog, channelPackages]);
 
+  const catalogRequest = laptopRequest.current;
   async function downloadPackages(queue: readonly LaptopStatePackage[]) {
-    if (!ready || !mounted.current || inFlight.current || !queue.length) return;
+    if (
+      !ready ||
+      !mounted.current ||
+      inFlight.current ||
+      !queue.length ||
+      !laptopCatalog ||
+      catalogRequest !== laptopRequest.current
+    )
+      return;
     const request = ++laptopRequest.current;
     inFlight.current = true;
     cancelRequested.current = false;
@@ -241,7 +271,7 @@ export function useStatePackages() {
         const payload = await nativeSpikes.downloadLaptopPackage(entry.state);
         // Activation can finish while cancellation is waiting on the native installer.
         if (!mounted.current) return;
-        applyPackages(payload, channel);
+        applyPackages(payload, channel, entry);
         completedBytes += entry.bytes;
         completed++;
       }
@@ -272,8 +302,9 @@ export function useStatePackages() {
   }
 
   async function cancelLaptop() {
+    // A second tap can arrive before React renders the first download.
+    cancelRequested.current = true;
     if (download) {
-      cancelRequested.current = true;
       setStopping(true);
     }
     await nativeSpikes.cancelLaptopPackage().catch(() => {});

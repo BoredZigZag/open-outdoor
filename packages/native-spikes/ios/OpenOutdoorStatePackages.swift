@@ -435,6 +435,7 @@ internal final class OpenOutdoorStatePackages {
     var active: [(OpenOutdoorStatePackages, Pin)] = []
     for store in stores where request.source == "all" || request.source == store.channel {
       for entry in try store.entries() where entry.visible && entry.quarantined != true {
+        if let catalogs = request.catalogs, !catalogs.contains(store.channel + ":" + entry.current.state) { continue }
         active.append((store, entry.current))
       }
     }

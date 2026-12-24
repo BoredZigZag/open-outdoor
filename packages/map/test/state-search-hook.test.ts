@@ -18,6 +18,15 @@ import { useStateSearch } from '../../../apps/mobile/useStateSearch';
 let service: ReturnType<typeof useStateSearch>;
 let packages: InstalledStatePackage[];
 let root: ReturnType<typeof create>;
+function result(id: string) {
+  return JSON.stringify([
+    {
+      id,
+      bounds: [-74, 42, -74, 42],
+      properties: { name: 'Spring', kind: 'poi', category: 'water' },
+    },
+  ]);
+}
 function Harness({
   query = 'Spring',
   filter = 'water',
@@ -41,7 +50,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   native.placeSearchAvailable = false;
   packages = [{ state: 'NY', visible: true }] as InstalledStatePackage[];
-  native.searchStatePackages.mockResolvedValue('[{"id":"synthetic-water"}]');
+  native.searchStatePackages.mockResolvedValue(result('synthetic-water'));
 });
 afterEach(async () => {
   if (root) await act(async () => root.unmount());
@@ -56,7 +65,7 @@ it('passes categories to native search and drops old results when query or categ
   expect(service.results[0]?.id).toBe('synthetic-water');
   await act(async () => root.update(createElement(Harness, { filter: 'campsite' })));
   expect(service.results).toEqual([]);
-  native.searchStatePackages.mockResolvedValueOnce('[{"id":"synthetic-camp"}]');
+  native.searchStatePackages.mockResolvedValueOnce(result('synthetic-camp'));
   await act(async () => vi.advanceTimersByTimeAsync(180));
   expect(service.results[0]?.id).toBe('synthetic-camp');
   await act(async () =>
@@ -112,7 +121,7 @@ it('ignores a delayed response from a previous category', async () => {
   });
   await act(async () => vi.advanceTimersByTimeAsync(180));
   await act(async () => root.update(createElement(Harness, { filter: 'campsite' })));
-  await act(async () => release('[{"id":"old-water"}]'));
+  await act(async () => release(result('old-water')));
   expect(service.results).toEqual([]);
 });
 
@@ -141,6 +150,7 @@ it('passes an empty query, area and all selected categories to installed package
     bounds: search.area,
     terms: [],
     source: 'all',
+    catalogs: ['public:NY'],
   });
   await act(async () => root.update(createElement(Advanced, { source: 'private' })));
   await act(async () => vi.advanceTimersByTimeAsync(180));
@@ -150,4 +160,50 @@ it('passes an empty query, area and all selected categories to installed package
   await act(async () => root.update(createElement(Advanced, { source: 'private' })));
   await act(async () => vi.advanceTimersByTimeAsync(180));
   expect(JSON.parse(native.searchPlaces.mock.calls[1]![0]).source).toBe('private');
+});
+
+it('limits nearby searches by channel and extent, including across the date line', async () => {
+  native.placeSearchAvailable = true;
+  native.searchPlaces.mockResolvedValue('[]');
+  packages = [
+    { state: 'AK', visible: true, channel: 'public', bounds: [-180, 50, -179, 55] },
+    { state: 'AK', visible: true, channel: 'private', bounds: [-160, 50, -150, 55] },
+    { state: 'NY', visible: true, channel: 'public', bounds: [-80, 40, -72, 45] },
+  ] as InstalledStatePackage[];
+  function Nearby({ lon }: { lon: number }) {
+    service = useStateSearch(packages, {
+      query: '',
+      center: [lon, 52],
+      miles: 25,
+      categories: [],
+      area: null,
+      source: 'all',
+    });
+    return null;
+  }
+  await act(async () => {
+    root = create(createElement(Nearby, { lon: 179.9 }));
+  });
+  await act(async () => vi.advanceTimersByTimeAsync(180));
+  expect(JSON.parse(native.searchPlaces.mock.calls[0]![0]).catalogs).toEqual(['public:AK']);
+  await act(async () => root.update(createElement(Nearby, { lon: 0 })));
+  await act(async () => vi.advanceTimersByTimeAsync(180));
+  expect(native.searchPlaces).toHaveBeenCalledOnce();
+  expect(service.searching).toBe(false);
+});
+
+it('reports a malformed native result and retries without exposing broken map features', async () => {
+  native.placeSearchAvailable = true;
+  native.searchPlaces
+    .mockResolvedValueOnce('[{"id":"incomplete"}]')
+    .mockResolvedValueOnce(result('ok'));
+  await act(async () => {
+    root = create(createElement(Harness));
+  });
+  await act(async () => vi.advanceTimersByTimeAsync(180));
+  expect(service.results).toEqual([]);
+  expect(service.searchFailed).toBe(true);
+  await act(async () => service.retrySearch());
+  await act(async () => vi.advanceTimersByTimeAsync(180));
+  expect(service.results[0]?.id).toBe('ok');
 });

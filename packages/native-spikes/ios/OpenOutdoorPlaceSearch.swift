@@ -7,11 +7,13 @@ struct OpenOutdoorPlaceSearch: Decodable {
   let categories: [String]
   let center: [Double]
   let bounds: [Double]
+  // Optional for callers using the original search bridge.
+  let catalogs: Set<String>?
 
   init(_ payload: String) throws {
     guard payload.utf8.count <= 8192 else { throw CocoaError(.fileReadCorruptFile) }
     self = try JSONDecoder().decode(Self.self, from: Data(payload.utf8))
-    guard terms.count <= 8, terms.allSatisfy({ !$0.isEmpty && $0.count <= 200 &&
+    guard (catalogs?.count ?? 0) <= 100, terms.count <= 8, terms.allSatisfy({ !$0.isEmpty && $0.count <= 200 &&
       $0.allSatisfy { $0.isLetter || $0.isNumber } }),
       ["all","public","private"].contains(source), categories.count <= 100, center.count == 2, bounds.count == 4,
       (-90...90).contains(center[1]), bounds[1] >= -90, bounds[3] <= 90, bounds[1] <= bounds[3]

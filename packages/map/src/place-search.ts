@@ -53,19 +53,19 @@ function nearWord(a: string, b: string) {
   );
 }
 
-function relevance(feature: OutdoorFeatureSummary, terms: string[]) {
+function relevance(feature: OutdoorFeatureSummary, terms: string[], phrase: string) {
   if (!terms.length) return 0;
   const { name, unit, category } = feature.properties;
   const words = searchWords(name);
-  const phrase = terms.join(' ');
   const label = words.join(' ');
   if (label === phrase) return 0;
   if (label.startsWith(phrase)) return 1;
   if (label.includes(phrase)) return 2;
-  const context = searchWords([unit, category].join(' '));
+  let context: string[] | undefined;
   let score = 3;
   for (const token of terms) {
     if (words.some((w) => w.startsWith(token))) continue;
+    context ??= searchWords([unit, category].join(' '));
     if (context.some((w) => w.startsWith(token))) score = Math.max(score, 4);
     else if (words.some((w) => nearWord(token, w)) || context.some((w) => nearWord(token, w)))
       score = 5;
@@ -82,21 +82,48 @@ export function distanceMiles([x, y]: SearchPoint, [lon, lat]: SearchPoint) {
   return 3958.8 * 2 * Math.asin(Math.min(1, Math.sqrt(a)));
 }
 
-export function inSearchArea([lon, lat]: SearchPoint, [w, s, e, n]: SearchBounds) {
+function containsLongitude(lon: number, [w, , e]: SearchBounds) {
   const span = e - w;
+  if (Math.abs(span) >= 360) return true;
+  if (lon >= w && lon <= e) return true;
+  const offset = (lon - w) % 360;
+  return (offset < 0 ? offset + 360 : offset) <= (span < 0 ? span + 360 : span);
+}
+
+export function inSearchArea([lon, lat]: SearchPoint, area: SearchBounds) {
+  return lat >= area[1] && lat <= area[3] && containsLongitude(lon, area);
+}
+
+// Two longitude arcs overlap if either one's western edge lies in the other.
+export function searchIntersects(area: SearchBounds, catalog: SearchBounds) {
   return (
-    lat >= s &&
-    lat <= n &&
-    (Math.abs(span) >= 360 || (((lon - w) % 360) + 360) % 360 <= (span < 0 ? span + 360 : span))
+    area[1] <= catalog[3] &&
+    area[3] >= catalog[1] &&
+    (containsLongitude(area[0], catalog) || containsLongitude(catalog[0], area))
   );
 }
 
+const resultLimit = 30;
+function compareMatches(a: PlaceMatch, b: PlaceMatch) {
+  return (
+    a.score - b.score ||
+    a.miles - b.miles ||
+    a.feature.properties.name.localeCompare(b.feature.properties.name) ||
+    a.feature.id.localeCompare(b.feature.id)
+  );
+}
+
+// A result outside the best 30 distinct IDs cannot improve when more hits arrive.
+// Reuse the local ranking when the asynchronous catalog search completes.
 export function rankPlaces(
   features: readonly OutdoorFeatureSummary[],
   search: PlaceSearch,
+  localMatches?: readonly PlaceMatch[],
 ): PlaceMatch[] {
   const terms = searchWords(search.query).slice(0, 8);
-  const matches = new Map<string, PlaceMatch>();
+  const phrase = terms.join(' ');
+  const matches = localMatches ? [...localMatches] : [];
+  const window = search.miles === null ? null : searchWindow(search);
   for (const feature of features) {
     const p = feature.properties;
     if (
@@ -112,23 +139,25 @@ export function rankPlaces(
     const [w, s, e, n] = feature.bounds;
     const point: SearchPoint = [(w + e) / 2, (s + n) / 2];
     if (search.area && !inSearchArea(point, search.area)) continue;
+    if (window && !inSearchArea(point, window)) continue;
+    const score = relevance(feature, terms, phrase);
+    if (!Number.isFinite(score)) continue;
     const miles = distanceMiles(point, search.center);
     if (search.miles !== null && miles > search.miles) continue;
-    const score = relevance(feature, terms);
-    if (!Number.isFinite(score)) continue;
-    const old = matches.get(feature.id);
-    if (!old || score < old.score || (score === old.score && miles <= old.miles))
-      matches.set(feature.id, { feature, point, miles, score });
+    const match = { feature, point, miles, score };
+    if (matches.length === resultLimit && compareMatches(match, matches[resultLimit - 1]!) > 0)
+      continue;
+    const old = matches.findIndex((m) => m.feature.id === feature.id);
+    if (old !== -1) {
+      if (compareMatches(match, matches[old]!) > 0) continue;
+      matches.splice(old, 1);
+    }
+    const index = matches.findIndex((m) => compareMatches(match, m) < 0);
+    if (index < 0) matches.push(match);
+    else matches.splice(index, 0, match);
+    if (matches.length > resultLimit) matches.pop();
   }
-  return [...matches.values()]
-    .sort(
-      (a, b) =>
-        a.score - b.score ||
-        a.miles - b.miles ||
-        a.feature.properties.name.localeCompare(b.feature.properties.name) ||
-        a.feature.id.localeCompare(b.feature.id),
-    )
-    .slice(0, 30);
+  return matches;
 }
 
 // The R-tree prefilter can include extra candidates. Use great-circle distance for final inclusion.

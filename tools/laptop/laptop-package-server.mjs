@@ -63,8 +63,15 @@ async function verifiedFile(root, pin, signal) {
     const stat = await handle.stat();
     if (!stat.isFile() || stat.size !== pin.bytes) throw new Error('State package size mismatch.');
     const hash = createHash('sha256');
-    for await (const chunk of handle.createReadStream({ start: 0, autoClose: false, signal }))
-      hash.update(chunk);
+    // Larger sequential reads reduce filesystem calls while hashing the full inventory.
+    const stream = handle.createReadStream({
+      start: 0,
+      autoClose: false,
+      highWaterMark: Math.min(pin.bytes, 1024 * 1024),
+      signal,
+    });
+    for await (const chunk of stream) hash.update(chunk);
+    signal?.throwIfAborted();
     if (hash.digest('hex') !== pin.sha256) throw new Error('State package checksum mismatch.');
     return handle;
   } catch (error) {
@@ -229,20 +236,31 @@ export async function createLaptopPackageServer({
     const state = /^\/v1\/packages\/([A-Z]{2})$/.exec(request.url ?? '')?.[1];
     const pin = packages.get(state);
     if (!pin) return fail(404, 'State package unavailable.');
+    const client = new AbortController();
+    const abort = () => {
+      if (!response.writableFinished) client.abort();
+    };
+    response.once('close', abort);
+    const transfer = signal ? AbortSignal.any([signal, client.signal]) : client.signal;
     let handle;
     try {
-      handle = await verifiedFile(directory, pin, signal);
+      handle = await verifiedFile(directory, pin, transfer);
       if (response.destroyed) return;
       response.writeHead(200, {
         'Content-Type': 'application/octet-stream',
         'Content-Length': pin.bytes,
       });
-      await pipeline(handle.createReadStream({ start: 0, autoClose: false }), response);
+      await pipeline(
+        handle.createReadStream({ start: 0, end: pin.bytes - 1, autoClose: false }),
+        response,
+        { signal: transfer },
+      );
     } catch {
       if (!response.headersSent && !response.destroyed)
         fail(409, 'State file changed or is unavailable. Restore it and restart the server.');
       else response.destroy();
     } finally {
+      response.off('close', abort);
       await handle?.close();
     }
   };

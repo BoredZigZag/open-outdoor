@@ -5,6 +5,7 @@ import {
   parseCoordinates,
   rankPlaces,
   recentQueries,
+  searchIntersects,
   searchWindow,
   type OutdoorFeatureSummary,
   type PlaceSearch,
@@ -40,6 +41,32 @@ it('compares states and imports together before truncation, deduplicating by sta
   expect(matches.slice(0, 2).map((m) => m.feature.id)).toEqual(['near', 'last']);
   expect(matches.filter((m) => m.feature.id === 'last')).toHaveLength(1);
   expect(rankPlaces([nearby, exact, ...crowded], search)).toEqual(matches);
+});
+it('merges a delayed batch into the local top 30 without mutating or duplicating hits', () => {
+  const local = Array.from({ length: 200 }, (_, i) =>
+    place(String(i), 'Summit Spring', -76 + i / 100),
+  );
+  const original = rankPlaces(local, search);
+  const incoming = [
+    place('199', 'Summit', -85),
+    place('0', 'Summit', -75),
+    place('new', 'Summit', -74),
+    place('new', 'Summit Spring', -74),
+  ];
+  const merged = rankPlaces(incoming, search, original);
+  expect(merged).toEqual(rankPlaces([...incoming, ...local], search));
+  expect(merged.slice(0, 3).map((m) => m.feature.id)).toEqual(['new', '0', '199']);
+  expect(new Set(merged.map((m) => m.feature.id)).size).toBe(30);
+  expect(original).toEqual(rankPlaces(local, search));
+});
+
+it('keeps intersecting catalog extents at edges, across wrapped worlds and at the poles', () => {
+  expect(searchIntersects([-75, 41, -74, 42], [-74, 42, -73, 44])).toBe(true);
+  expect(searchIntersects([170, 0, -170, 10], [-179, 1, -175, 4])).toBe(true);
+  expect(searchIntersects([181, 0, 190, 10], [-179, 1, -175, 4])).toBe(true);
+  expect(searchIntersects([170, 0, -170, 10], [-100, 1, 100, 4])).toBe(false);
+  expect(searchIntersects([-180, 88, 180, 90], [110, 89, 112, 90])).toBe(true);
+  expect(searchIntersects([-180, 88, 180, 90], [110, 85, 112, 87])).toBe(false);
 });
 it.each(['summti', 'summi', 'suumit', 'sumxmit', 'sum', 'summit blue', 'Hills Summit'])(
   'matches %s with typo, prefix or reordered context',

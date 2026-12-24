@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  searchIntersects,
   searchWindow,
   searchWords,
   type InstalledStatePackage,
@@ -9,6 +10,50 @@ import {
 import { nativeSpikes } from './nativeSpikes';
 
 const empty: OutdoorFeatureSummary[] = [];
+
+// Reject malformed native rows before they reach ranking or map rendering.
+function validResult(row: OutdoorFeatureSummary) {
+  return (
+    typeof row?.id === 'string' &&
+    Array.isArray(row.bounds) &&
+    row.bounds.length === 4 &&
+    row.bounds.every(Number.isFinite) &&
+    typeof row.properties?.name === 'string' &&
+    typeof row.properties.kind === 'string' &&
+    typeof row.properties.category === 'string' &&
+    (row.properties.unit == null || typeof row.properties.unit === 'string') &&
+    (row.state == null || typeof row.state === 'string')
+  );
+}
+
+function searchKey(packages: readonly InstalledStatePackage[], search: PlaceSearch | null) {
+  if (!search) return '';
+  const bounds = searchWindow(search);
+  const catalogs: string[] = [];
+  for (const p of packages) {
+    const channel = p.channel ?? 'public';
+    if (!p.visible || p.integrityError || (search.source !== 'all' && channel !== search.source))
+      continue;
+    // Fall back to searching older packages that lack a usable extent.
+    if (
+      p.bounds?.length === 4 &&
+      p.bounds.every(Number.isFinite) &&
+      p.bounds[1] <= p.bounds[3] &&
+      !searchIntersects(bounds, p.bounds)
+    )
+      continue;
+    catalogs.push(channel + ':' + p.state);
+  }
+  if (!catalogs.length) return '';
+  return JSON.stringify({
+    terms: searchWords(search.query).slice(0, 8),
+    source: search.source,
+    categories: search.categories,
+    center: search.center,
+    bounds,
+    catalogs,
+  });
+}
 
 export function useStateSearch(
   packages: readonly InstalledStatePackage[],
@@ -22,25 +67,9 @@ export function useStateSearch(
     results: OutdoorFeatureSummary[];
     failed: boolean;
   } | null>(null);
-  const enabled =
-    search &&
-    packages.some(
-      (p) =>
-        p.visible &&
-        !p.integrityError &&
-        (search.source === 'all' || (p.channel ?? 'public') === search.source),
-    );
+  const key = useMemo(() => searchKey(packages, search), [packages, search]);
   const query = search?.query.trim() ?? '';
   const filter = search?.categories.length === 1 ? search.categories[0]! : 'all';
-  const key = enabled
-    ? JSON.stringify({
-        terms: searchWords(query).slice(0, 8),
-        source: search.source,
-        categories: search.categories,
-        center: search.center,
-        bounds: searchWindow(search),
-      })
-    : '';
   const current = response?.key === key && response.packages === packages ? response : null;
   useEffect(() => {
     if (!key || current) return;
@@ -56,9 +85,11 @@ export function useStateSearch(
           const payload = await pending.current.finally(() => {
             pending.current = null;
           });
+          if (cancelled) return;
           const results = JSON.parse(payload);
-          if (!Array.isArray(results)) throw new Error('Invalid search results');
-          if (!cancelled) setResponse({ key, packages, results, failed: false });
+          if (!Array.isArray(results) || !results.every(validResult))
+            throw new Error('Invalid search results');
+          setResponse({ key, packages, results, failed: false });
         } catch {
           if (!cancelled) setResponse({ key, packages, results: empty, failed: true });
         }

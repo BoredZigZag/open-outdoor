@@ -107,9 +107,13 @@ export function usePlaceSearch(
     [active, text, center, categories, scope.area, miles, source],
   );
   const state = useStateSearch(packages, search);
+  const localMatches = useMemo(() => (search ? rankPlaces(local, search) : []), [local, search]);
   const matches = useMemo(
-    () => (search ? rankPlaces([...local, ...state.results], search) : []),
-    [search, local, state.results],
+    () =>
+      search && state.results.length
+        ? rankPlaces(state.results, search, localMatches)
+        : localMatches,
+    [search, localMatches, state.results],
   );
   const filtered =
     !!categories.length ||

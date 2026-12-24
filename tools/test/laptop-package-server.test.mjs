@@ -217,6 +217,21 @@ test('server rejects wrong codes, browser origins, rebinding hosts and writes', 
   );
 });
 
+test('multi-chunk downloads recheck even a partial final block and can retry after repair', async (t) => {
+  const data = Buffer.alloc(2 * 1024 * 1024 + 17, 0x71);
+  const root = await fixture(t, [pin('NY', data)]);
+  await stateFile(root, 'NY', data);
+  const { get } = await serve(t, root);
+  const damaged = Buffer.from(data);
+  damaged[damaged.length - 1] = 0;
+  await stateFile(root, 'NY', damaged);
+  assert.equal((await get('/v1/packages/NY')).status, 409);
+  await stateFile(root, 'NY', data);
+  const response = await get('/v1/packages/NY');
+  assert.equal(response.status, 200);
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), data);
+});
+
 test('changed packages cannot be served after catalog verification', async (t) => {
   const root = await fixture(t);
   await stateFile(root, 'NY');

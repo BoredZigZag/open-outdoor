@@ -368,6 +368,46 @@ it('downloads the entire public inventory once and folds current states out of t
   expect(button(first).props.disabled).toBe(true);
 });
 
+it('honors cancellation before the first progress render even if activation wins the race', async () => {
+  await connectWith([second, third]);
+  native.downloadLaptopPackage.mockResolvedValueOnce(JSON.stringify([...installed, second]));
+  await act(async () => {
+    const run = service.installAllFromLaptop();
+    await service.cancelLaptop();
+    await run;
+  });
+  expect(native.downloadLaptopPackage.mock.calls).toEqual([['OR']]);
+  expect(service.available).toEqual([third]);
+  expect(service.laptopStatus).toContain('cancelled');
+});
+
+it('rejects a delayed download tap after disconnecting from a catalog', async () => {
+  await connectWith([second]);
+  const stale = service.installAllFromLaptop;
+  await act(async () => service.disconnectLaptop());
+  await act(async () => stale());
+  expect(native.downloadLaptopPackage).not.toHaveBeenCalled();
+});
+
+it.each([
+  [second.state, 'public', pin.sha256, false],
+  [second.state, 'private', second.sha256, false],
+  [second.state, 'public', second.sha256, true],
+])(
+  'stops when the installed snapshot does not confirm %s in %s (%s, integrity error %s)',
+  async (state, channel, sha256, integrityError) => {
+    await connectWith([second, third]);
+    native.downloadLaptopPackage.mockResolvedValueOnce(
+      JSON.stringify([{ state, channel, sha256, integrityError }]),
+    );
+    await act(async () => service.installAllFromLaptop());
+    expect(native.downloadLaptopPackage.mock.calls).toEqual([['OR']]);
+    expect(service.laptopStatus).toContain('0 of 2 installed');
+    expect(service.packages).toEqual(installed);
+    expect(service.available).toEqual([second, third]);
+  },
+);
+
 it('stops on failure and retries only the remaining packages', async () => {
   await connectWith([
     pin,
