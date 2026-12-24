@@ -61,7 +61,38 @@ private enum LaptopEndpointTests {
         throw failure("Invalid private endpoint accepted: \(address)")
       }
     }
-    print("Native laptop endpoint validation passed.")
+    let publicPair: [String: Any] = [
+      "type": "open-outdoor-laptop", "version": 1,
+      "address": "http://192.168.137.1:8765", "pairingCode": String(repeating: "a", count: 32)
+    ]
+    let signedPair = publicPair.merging([
+      "version": 2, "signerFingerprint": String(repeating: "b", count: 64)
+    ]) { _, new in new }
+    let privatePair = publicPair.merging([
+      "version": 3, "address": privateAddress,
+      "anchorCertificate": Data(repeating: 42, count: 380).base64EncodedString()
+    ]) { _, new in new }
+    for payload in [publicPair, signedPair, privatePair] {
+      guard try acceptsPairingQR(payload) else { throw failure("Valid pairing QR rejected") }
+    }
+    for (key, value) in [
+      ("version", 2), ("version", 4), ("type", "other"),
+      ("address", "http://192.168.137.1:8765"), ("address", "https://example.com:8765"),
+      ("pairingCode", "invalid"), ("anchorCertificate", ""),
+      ("anchorCertificate", String(repeating: "!", count: 512)),
+      ("anchorCertificate", String(repeating: "A", count: 772)),
+      ("extra", String(repeating: "a", count: 1024))
+    ] as [(String, Any)] {
+      var invalidPair = privatePair
+      invalidPair[key] = value
+      guard try !acceptsPairingQR(invalidPair) else { throw failure("Invalid pairing QR accepted") }
+    }
+    print("Native laptop endpoint and pairing QR validation passed.")
+  }
+
+  private static func acceptsPairingQR(_ payload: [String: Any]) throws -> Bool {
+    let data = try JSONSerialization.data(withJSONObject: payload)
+    return OpenOutdoorLaptopEndpoint.acceptsPairingQR(String(decoding: data, as: UTF8.self))
   }
 
   private static func failure(_ message: String) -> NSError {
