@@ -67,6 +67,7 @@
     "map:private:verify": "node tools/packages/deduplicate-private-state-packages.mjs --verify && node tools/reporting/report-private-state-packages.mjs",
     "map:public:verify": "node tools/packages/verify-public-state-packages.mjs",
     "map:states:build": "uv run --frozen --group loader python tools/packages/build-state-loader.py",
+    "map:private:states:build": "uv run --frozen --group loader python tools/packages/build-private-state-loader.py",
     "map:states:verify": "uv run --frozen --group loader python tools/packages/verify-state-loader.py",
     "test:state-loader": "uv run --frozen --group loader python -m unittest discover -s python/tests -p test_state_loader.py && node --test tools/test/state-loader-contract.test.mjs",
     "map:packages:backup": "node tools/packages/backup-package-artifacts.mjs",

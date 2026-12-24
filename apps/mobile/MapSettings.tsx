@@ -102,20 +102,41 @@ export function MapSettings({
 }) {
   const p = usePalette();
   const [page, setPage] = useState<
-    'index' | 'bundled' | 'public' | 'private' | 'add' | 'import' | 'laptop' | 'downloads'
+    | 'index'
+    | 'bundled'
+    | 'public'
+    | 'private'
+    | 'add'
+    | 'import'
+    | 'laptop'
+    | 'downloads'
+    | 'private-downloads'
   >('index');
-  const laptopOpen = page === 'downloads' || page === 'laptop';
+  const laptopOpen = page === 'downloads' || page === 'laptop' || page === 'private-downloads';
   const connected = !!statePackages.laptopCatalog;
   const downloading = !!statePackages.download;
   useEffect(() => {
     onScrollToTop?.();
   }, [page, connected, downloading, onScrollToTop]);
   const [selectedId, setSelectedId] = useState('');
+  const [selectedChannel, setSelectedChannel] = useState<'public' | 'private'>('public');
   const [draft, setDraft] = useState<ImportedMapDataset | null>(null);
   const [addAction, setAddAction] = useState<'files' | 'geojson' | null>(null);
   const hasMaps = statePackages.packages.length > 0 || imports.datasets.length > 0;
-  const entry = statePackages.packages.find((item) => item.state === selectedId);
+  const publicPackages = statePackages.packages.filter((item) => item.channel === 'public');
+  const privatePackages = statePackages.packages.filter((item) => item.channel === 'private');
+  const entry = (selectedChannel === 'private' ? privatePackages : publicPackages).find(
+    (item) => item.state === selectedId,
+  );
+  const changeEntry = (action: 'visibility' | 'rollback' | 'remove') => {
+    if (!entry) return Promise.resolve();
+    return entry.channel === 'private'
+      ? statePackages.change(entry.state, action, 'private')
+      : statePackages.change(entry.state, action);
+  };
   const dataset = imports.datasets.find((item) => item.id === selectedId);
+  const catalogTitle =
+    statePackages.laptopCatalog?.channel === 'private' ? 'Private catalogs' : 'Public packages';
   const title =
     page === 'index'
       ? 'Maps'
@@ -127,8 +148,9 @@ export function MapSettings({
               bundled: 'Bundled maps',
               add: 'Add a map',
               import: 'Review import',
-              laptop: connected ? 'Public packages' : 'Connect to laptop',
-              downloads: connected ? 'Public packages' : 'Connect to laptop',
+              laptop: connected ? catalogTitle : 'Connect to laptop',
+              downloads: connected ? catalogTitle : 'Connect to laptop',
+              'private-downloads': 'Private catalogs',
             }[page];
   const remove = (name: string, run: () => Promise<unknown>) =>
     Alert.alert(`Remove ${name}?`, 'Your notes and recordings will be kept.', [
@@ -207,10 +229,10 @@ export function MapSettings({
               onPress={() => setPage('downloads')}
             />
           )}
-          {statePackages.ready && !statePackages.packages.length ? (
+          {statePackages.ready && !publicPackages.length ? (
             <Text style={{ color: p.muted }}>No public packages</Text>
           ) : null}
-          {statePackages.packages.map((item) => (
+          {publicPackages.map((item) => (
             <InventoryRow
               key={item.state}
               title={item.name}
@@ -219,6 +241,7 @@ export function MapSettings({
               disabled={statePackages.busy || !!item.integrityError}
               onOpen={() => {
                 setSelectedId(item.state);
+                setSelectedChannel('public');
                 setPage('public');
               }}
               onToggle={() => {
@@ -227,6 +250,32 @@ export function MapSettings({
             />
           ))}
           {group('Private data')}
+          {statePackages.privateLaptopAvailable && (
+            <ProductRow
+              icon="private"
+              title="Download private catalogs"
+              subtitle="Choose full offline maps from your laptop"
+              onPress={() => setPage('private-downloads')}
+            />
+          )}
+          {privatePackages.map((item) => (
+            <InventoryRow
+              key={item.state}
+              title={item.name}
+              subtitle={`${(item.installedBytes / 1048576).toFixed(1)} MiB${item.integrityError ? ' · Integrity error' : ''}`}
+              visible={item.visible}
+              privateData
+              disabled={statePackages.busy || !!item.integrityError}
+              onOpen={() => {
+                setSelectedId(item.state);
+                setSelectedChannel('private');
+                setPage('public');
+              }}
+              onToggle={() => {
+                void statePackages.change(item.state, 'visibility', 'private');
+              }}
+            />
+          ))}
           {mobileMapDataMetadata.hasPrivateData ? (
             <ProductRow
               title="Bundled private sources"
@@ -335,7 +384,9 @@ export function MapSettings({
       ) : null}
       {page === 'public' && entry ? (
         <>
-          <Text style={{ color: p.accent }}>Public</Text>
+          <Text style={{ color: p.accent }}>
+            {entry.channel === 'private' ? 'Private on this device' : 'Public'}
+          </Text>
           <View style={{ flexDirection: 'row', gap: 12 }}>
             <ProductMetric label="Features" value={entry.featureCount.toLocaleString()} />
             <ProductMetric
@@ -353,7 +404,7 @@ export function MapSettings({
             subtitle={entry.visible ? 'Shown in map and search' : 'Hidden from map and search'}
             checked={entry.visible}
             disabled={statePackages.busy || !!entry.integrityError}
-            onPress={() => statePackages.change(entry.state, 'visibility')}
+            onPress={() => changeEntry('visibility')}
           />
           <ProductRow
             title="Coverage"
@@ -381,7 +432,7 @@ export function MapSettings({
                     {
                       text: 'Restore previous',
                       onPress: () => {
-                        void statePackages.change(entry.state, 'rollback');
+                        void changeEntry('rollback');
                       },
                     },
                   ],
@@ -394,7 +445,7 @@ export function MapSettings({
             hint="Confirm removal; keep private notes and recordings"
             destructive
             disabled={statePackages.busy}
-            onPress={() => remove(entry.name, () => statePackages.change(entry.state, 'remove'))}
+            onPress={() => remove(entry.name, () => changeEntry('remove'))}
           />
           <Text accessibilityLiveRegion="polite">{statePackages.status}</Text>
         </>
@@ -509,7 +560,13 @@ export function MapSettings({
           <Text accessibilityLiveRegion="polite">{imports.status}</Text>
         </>
       ) : null}
-      {laptopOpen ? <LaptopPackages service={statePackages} embedded /> : null}
+      {laptopOpen ? (
+        <LaptopPackages
+          service={statePackages}
+          embedded
+          privateOnly={page === 'private-downloads'}
+        />
+      ) : null}
     </View>
   );
 }

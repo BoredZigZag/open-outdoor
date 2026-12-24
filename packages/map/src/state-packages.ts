@@ -11,7 +11,7 @@ export interface InstalledStatePackage {
   readonly state: string;
   readonly name: string;
   readonly schemaVersion: 1;
-  readonly channel: 'public';
+  readonly channel: 'public' | 'private';
   readonly sha256: string;
   readonly featureCount: number;
   readonly installedBytes: number;
@@ -41,7 +41,15 @@ export function bundledFeaturesForStatePackages(
   bundled: readonly OutdoorFeatureSummary[],
   packages: readonly InstalledStatePackage[],
 ): OutdoorFeatureSummary[] {
-  if (!packages.some((entry) => entry.state === 'NY' && entry.visible && !entry.integrityError))
+  if (
+    !packages.some(
+      (entry) =>
+        entry.channel === 'public' &&
+        entry.state === 'NY' &&
+        entry.visible &&
+        !entry.integrityError,
+    )
+  )
     return [...bundled];
   return bundled.filter(
     (feature) =>
@@ -64,7 +72,7 @@ export function statePackageMapStyle(
   for (const state of packages.filter((entry) => entry.visible && !entry.integrityError)) {
     if (!/^[A-Z]{2}$/.test(state.state) || !/^file:\/\/\/[^\r\n]+$/.test(state.tilesUri))
       throw new Error('State map sources must be verified local files.');
-    const id = `state-${state.state}`;
+    const id = `state-${state.channel === 'private' ? 'private-' : ''}${state.state}`;
     sources[id] = {
       type: 'vector',
       url: `pmtiles://${state.tilesUri}`,

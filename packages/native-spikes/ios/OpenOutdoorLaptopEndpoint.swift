@@ -2,8 +2,9 @@ import Foundation
 import Darwin
 
 internal enum OpenOutdoorLaptopEndpoint {
-  static func url(_ input: String, linkLocalInterface: String? = nil) throws -> URL {
-    let pattern = "^http://(\\[[^\\]]+\\]|[0-9]+(?:\\.[0-9]+){3}):([0-9]{4,5})/?$"
+  static func url(_ input: String, linkLocalInterface: String? = nil, privateCatalogs: Bool = false) throws -> URL {
+    let protocolName = privateCatalogs ? "https" : "http"
+    let pattern = "^\(protocolName)://(\\[[^\\]]+\\]|[0-9]+(?:\\.[0-9]+){3}):([0-9]{4,5})/?$"
     guard input.utf8.count <= 160, let expression = try? NSRegularExpression(pattern: pattern),
       let match = expression.firstMatch(in: input, range: NSRange(input.startIndex..., in: input)),
       let hostRange = Range(match.range(at: 1), in: input), let portRange = Range(match.range(at: 2), in: input),
@@ -11,6 +12,7 @@ internal enum OpenOutdoorLaptopEndpoint {
     let raw = String(input[hostRange])
     let host: String
     if raw.hasPrefix("[") {
+      guard !privateCatalogs else { throw failure() }
       let parts = String(raw.dropFirst().dropLast()).components(separatedBy: "%25")
       guard parts.count <= 2, let bytes = ipv6Bytes(parts[0]), bytes[0] != 0xff,
         !bytes.prefix(12).allSatisfy({ $0 == 0 }),
@@ -28,9 +30,13 @@ internal enum OpenOutdoorLaptopEndpoint {
       guard octets.count == 4, octets.allSatisfy({ value in
         value.range(of: "^(0|[1-9][0-9]{0,2})$", options: .regularExpression) != nil && (Int(value) ?? 256) <= 255
       }), let first = Int(octets[0]), first != 0, first != 127, first < 224 else { throw failure() }
+      if privateCatalogs {
+        let second = Int(octets[1]) ?? -1
+        guard first == 10 || (first == 172 && (16...31).contains(second)) || (first == 192 && second == 168) else { throw failure() }
+      }
       host = raw
     }
-    guard let url = URL(string: "http://\(host):\(port)") else { throw failure() }
+    guard let url = URL(string: "\(protocolName)://\(host):\(port)") else { throw failure() }
     return url
   }
 

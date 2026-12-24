@@ -1,6 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import { laptopTransferMessage, validateLaptopConnection } from '@open-outdoor/map';
+import {
+  laptopTransferMessage,
+  validateLaptopConnection,
+  validatePrivateLaptopConnection,
+} from '@open-outdoor/map';
 import type {
   InstalledStatePackage,
   OutdoorFeature,
@@ -29,7 +33,12 @@ interface LaptopDownload {
 }
 
 export function useStatePackages(rawQuery: string, filter: OutdoorPlaceFilter = 'all') {
-  const [packages, setPackages] = useState<InstalledStatePackage[]>([]);
+  const [publicPackages, setPublicPackages] = useState<InstalledStatePackage[]>([]);
+  const [privatePackages, setPrivatePackages] = useState<InstalledStatePackage[]>([]);
+  const packages = useMemo(
+    () => [...publicPackages, ...privatePackages],
+    [publicPackages, privatePackages],
+  );
   const [searchResult, setSearchResult] = useState<{
     query: string;
     filter: OutdoorPlaceFilter;
@@ -135,7 +144,7 @@ export function useStatePackages(rawQuery: string, filter: OutdoorPlaceFilter = 
       .loadStatePackages(JSON.stringify(registry.states))
       .then((payload) => {
         if (mounted.current) {
-          setPackages(JSON.parse(payload));
+          setPublicPackages(JSON.parse(payload));
           setReady(true);
           setStatus('State packages ready.');
         }
@@ -143,6 +152,16 @@ export function useStatePackages(rawQuery: string, filter: OutdoorPlaceFilter = 
       .catch((error: unknown) => {
         if (mounted.current) setStatus(`State packages could not load: ${String(error)}`);
       });
+    if (nativeSpikes.privateLaptopPackagesAvailable) {
+      void nativeSpikes
+        .loadPrivateStatePackages()
+        .then((payload) => {
+          if (mounted.current) setPrivatePackages(JSON.parse(payload));
+        })
+        .catch((error: unknown) => {
+          if (mounted.current) setStatus(`Private state catalogs could not load: ${String(error)}`);
+        });
+    }
     return () => {
       mounted.current = false;
       detailRequest.current++;
@@ -201,15 +220,19 @@ export function useStatePackages(rawQuery: string, filter: OutdoorPlaceFilter = 
     }
   }
 
-  function applyPackages(payload: string) {
+  function applyPackages(payload: string, channel: InstalledStatePackage['channel'] = 'public') {
     const installed = JSON.parse(payload) as InstalledStatePackage[];
     detailRequest.current++;
     setDetail(null);
-    setPackages(installed);
+    if (channel === 'private') setPrivatePackages(installed);
+    else setPublicPackages(installed);
     setStatus('State packages updated. Your place notes and recordings are kept.');
   }
 
-  async function operation(action: () => Promise<string | null>) {
+  async function operation(
+    action: () => Promise<string | null>,
+    channel: InstalledStatePackage['channel'] = 'public',
+  ) {
     if (!ready || inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
@@ -217,7 +240,7 @@ export function useStatePackages(rawQuery: string, filter: OutdoorPlaceFilter = 
     try {
       const payload = await action();
       if (mounted.current) {
-        if (payload) applyPackages(payload);
+        if (payload) applyPackages(payload, channel);
         else setStatus('State package selection cancelled.');
       }
     } catch (error) {
@@ -229,7 +252,9 @@ export function useStatePackages(rawQuery: string, filter: OutdoorPlaceFilter = 
   }
 
   const laptopRows = (laptopCatalog?.packages ?? []).map((entry) => {
-    const current = packages.find((item) => item.state === entry.state);
+    const current = (laptopCatalog?.channel === 'private' ? privatePackages : publicPackages).find(
+      (item) => item.state === entry.state,
+    );
     const installed = current?.sha256 === entry.sha256 && !current.integrityError;
     return { entry, current, installed, eligible: !installed && !entry.requiresTrust };
   });
@@ -243,6 +268,7 @@ export function useStatePackages(rawQuery: string, filter: OutdoorPlaceFilter = 
     setBusy(true);
     setLaptopBusy(true);
     const totalBytes = queue.reduce((sum, entry) => sum + entry.bytes, 0);
+    const channel = laptopCatalog?.channel ?? 'public';
     let completedBytes = 0;
     let completed = 0;
     try {
@@ -260,7 +286,7 @@ export function useStatePackages(rawQuery: string, filter: OutdoorPlaceFilter = 
         const payload = await nativeSpikes.downloadLaptopPackage(entry.state);
         // Activation can finish while cancellation is waiting on the native installer.
         if (!mounted.current) return;
-        applyPackages(payload);
+        applyPackages(payload, channel);
         completedBytes += entry.bytes;
         completed++;
       }
@@ -298,11 +324,20 @@ export function useStatePackages(rawQuery: string, filter: OutdoorPlaceFilter = 
     await nativeSpikes.cancelLaptopPackage().catch(() => {});
   }
 
-  async function connectLaptop(address: string, code: string, fingerprint = ''): Promise<boolean> {
+  async function connectLaptop(
+    address: string,
+    code: string,
+    fingerprint = '',
+    certificate = '',
+  ): Promise<boolean> {
     if (!ready || inFlight.current || !nativeSpikes.laptopPackagesAvailable) return false;
     let connection;
     try {
-      connection = validateLaptopConnection(address, code, fingerprint);
+      if (certificate && !nativeSpikes.privateLaptopPackagesAvailable)
+        throw new Error('Install a build with private laptop catalogs to use this pairing QR.');
+      connection = certificate
+        ? validatePrivateLaptopConnection(address, code, certificate)
+        : validateLaptopConnection(address, code, fingerprint);
     } catch (error) {
       setLaptopStatus(
         error instanceof Error ? error.message : 'Check the laptop address and pairing code.',
@@ -316,20 +351,28 @@ export function useStatePackages(rawQuery: string, filter: OutdoorPlaceFilter = 
     setLaptopCatalog(null);
     setLaptopStatus('Connecting to laptop… Allow Local Network access if asked.');
     try {
-      const payload = nativeSpikes.laptopUpdatesAvailable
-        ? await nativeSpikes.connectLaptopUpdates(
+      const payload = certificate
+        ? await nativeSpikes.connectPrivateLaptopPackages(
             connection.address,
             connection.pairingCode,
-            connection.signerFingerprint ?? '',
+            certificate,
           )
-        : await nativeSpikes.connectLaptopPackages(connection.address, connection.pairingCode);
+        : nativeSpikes.laptopUpdatesAvailable
+          ? await nativeSpikes.connectLaptopUpdates(
+              connection.address,
+              connection.pairingCode,
+              'signerFingerprint' in connection ? (connection.signerFingerprint ?? '') : '',
+            )
+          : await nativeSpikes.connectLaptopPackages(connection.address, connection.pairingCode);
       if (!mounted.current || request !== laptopRequest.current) return false;
       const catalog = JSON.parse(payload) as LaptopCatalog;
       setLaptopCatalog(catalog);
       setLaptopStatus(
         catalog.packages.length
           ? ''
-          : 'Restore matching public packages on the laptop and reconnect.',
+          : certificate
+            ? 'Build the private state catalogs on the laptop and reconnect.'
+            : 'Restore matching public packages on the laptop and reconnect.',
       );
       return true;
     } catch (error) {
@@ -419,6 +462,7 @@ export function useStatePackages(rawQuery: string, filter: OutdoorPlaceFilter = 
 
   return {
     packages,
+    privateLaptopAvailable: nativeSpikes.privateLaptopPackagesAvailable === true,
     results,
     searching: canSearch && !currentSearch,
     searchFailed: currentSearch?.failed ?? false,
@@ -466,8 +510,18 @@ export function useStatePackages(rawQuery: string, filter: OutdoorPlaceFilter = 
       setDetail(null);
     },
     install: () => operation(() => nativeSpikes.pickStatePackage()),
-    change: (state: string, action: 'visibility' | 'remove' | 'rollback') =>
-      operation(() => nativeSpikes.changeStatePackage(state, action)),
+    change: (
+      state: string,
+      action: 'visibility' | 'remove' | 'rollback',
+      channel: InstalledStatePackage['channel'] = 'public',
+    ) =>
+      operation(
+        () =>
+          channel === 'private'
+            ? nativeSpikes.changePrivateStatePackage(state, action)
+            : nativeSpikes.changeStatePackage(state, action),
+        channel,
+      ),
   };
 }
 

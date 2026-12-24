@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
 import { once } from 'node:events';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { open, readFile, realpath } from 'node:fs/promises';
@@ -9,6 +10,7 @@ import { advertiseLaptop, canViewPairingPage, pairingPage } from './laptop-pairi
 import { loadLaptopUpdateSigner } from './laptop-update-signing.mjs';
 import { isLaptopHost, laptopAddress, matchesRequestHost } from './laptop-network.mjs';
 import { isHotspotClient, startLaptopHotspot } from './laptop-hotspot.mjs';
+import { createPrivateLaptopTls } from './laptop-private-tls.mjs';
 import {
   LaptopServerConfigurationError,
   laptopServerOptions,
@@ -18,15 +20,18 @@ import {
 const defaultRoot = fileURLToPath(
   new URL('../../packages/map/src/assets/state-packages/US', import.meta.url),
 );
+const privateRoot = fileURLToPath(
+  new URL('../../PrivateData/mobile-state-packages/US', import.meta.url),
+);
 const maximumBytes = 3 * 1024 ** 3;
 
-function validatePin(pin) {
+function validatePin(pin, privatePackages) {
   if (
     !pin ||
     !/^[A-Z]{2}$/.test(pin.state) ||
     pin.file !== `${pin.state}/state.sqlite` ||
-    pin.channel !== 'public' ||
-    pin.classification !== 'SOURCE_REDISTRIBUTABLE' ||
+    pin.channel !== (privatePackages ? 'private' : 'public') ||
+    pin.classification !== (privatePackages ? 'PRIVATE_USER' : 'SOURCE_REDISTRIBUTABLE') ||
     typeof pin.name !== 'string' ||
     pin.name.length > 80 ||
     !/^[a-f0-9]{64}$/.test(pin.sha256) ||
@@ -35,9 +40,16 @@ function validatePin(pin) {
     pin.bytes > maximumBytes ||
     !Number.isSafeInteger(pin.installedBytes) ||
     pin.installedBytes < pin.bytes ||
-    pin.installedBytes > maximumBytes
+    pin.installedBytes > maximumBytes ||
+    (privatePackages &&
+      (!Number.isSafeInteger(pin.tilesBytes) ||
+        pin.tilesBytes <= 127 ||
+        pin.installedBytes !== pin.bytes + pin.tilesBytes ||
+        !/^[a-f0-9]{64}$/.test(pin.tilesSha256) ||
+        !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(pin.generatedAt) ||
+        pin.schemaVersion !== 1))
   )
-    throw new Error('Invalid public state package inventory.');
+    throw new Error('Invalid state package inventory.');
 }
 
 async function verifiedFile(root, pin, signal) {
@@ -61,9 +73,10 @@ async function verifiedFile(root, pin, signal) {
   }
 }
 
-// root is injectable for synthetic tests; the CLI always uses the public asset directory.
+// The CLI uses a fixed asset directory for each channel; tests may supply a synthetic root.
 export async function createLaptopPackageServer({
-  root = defaultRoot,
+  privateTls,
+  root = privateTls ? privateRoot : defaultRoot,
   token = randomBytes(16).toString('hex'),
   signer,
   pairingEndpoint,
@@ -73,22 +86,26 @@ export async function createLaptopPackageServer({
   signal?.throwIfAborted();
   if (!/^[a-f0-9]{32}$/.test(token)) throw new Error('Invalid pairing code.');
   const pairingAddress = pairingEndpoint
-    ? laptopAddress(pairingEndpoint.host, pairingEndpoint.port)
+    ? laptopAddress(pairingEndpoint.host, pairingEndpoint.port).replace(
+        /^http:/,
+        privateTls ? 'https:' : 'http:',
+      )
     : null;
   const directory = await realpath(root);
   const inventory = JSON.parse(await readFile(resolve(directory, 'loader-inventory.json'), 'utf8'));
   if (
     inventory.schemaVersion !== 1 ||
+    (privateTls && inventory.channel !== 'private') ||
     !Array.isArray(inventory.states) ||
     inventory.states.length > 50
   )
-    throw new Error('Invalid public state package inventory.');
+    throw new Error('Invalid state package inventory.');
   const packages = new Map();
   const missing = [];
   const seen = new Set();
   for (const pin of inventory.states) {
     signal?.throwIfAborted();
-    validatePin(pin);
+    validatePin(pin, Boolean(privateTls));
     if (seen.has(pin.state)) throw new Error('Duplicate state package.');
     seen.add(pin.state);
     try {
@@ -102,28 +119,54 @@ export async function createLaptopPackageServer({
   }
   signal?.throwIfAborted();
   const catalog = JSON.stringify(
-    signer
+    privateTls
       ? {
-          schemaVersion: 2,
-          signingKey: signer.identity,
-          packages: await signer.seal([...packages.values()]),
-        }
-      : {
-          schemaVersion: 1,
+          schemaVersion: 3,
+          channel: 'private',
           packages: [...packages.values()].map(
-            ({ state, name, bytes, installedBytes, sha256 }) => ({
+            ({
               state,
               name,
               bytes,
               installedBytes,
               sha256,
+              tilesBytes,
+              tilesSha256,
+              generatedAt,
+            }) => ({
+              state,
+              name,
+              bytes,
+              installedBytes,
+              sha256,
+              tilesBytes,
+              tilesSha256,
+              generatedAt,
             }),
           ),
-        },
+        }
+      : signer
+        ? {
+            schemaVersion: 2,
+            signingKey: signer.identity,
+            packages: await signer.seal([...packages.values()]),
+          }
+        : {
+            schemaVersion: 1,
+            packages: [...packages.values()].map(
+              ({ state, name, bytes, installedBytes, sha256 }) => ({
+                state,
+                name,
+                bytes,
+                installedBytes,
+                sha256,
+              }),
+            ),
+          },
   );
   if (Buffer.byteLength(catalog) > 64 * 1024) throw new Error('Public catalog is too large.');
   const expected = Buffer.from(`Bearer ${token}`);
-  const server = createServer(async (request, response) => {
+  const handleRequest = async (request, response) => {
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     const fail = (status, message) => {
@@ -157,6 +200,7 @@ export async function createLaptopPackageServer({
           token,
           signer?.identity.keyId,
           hotspot,
+          privateTls?.anchorCertificate,
         );
         response.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',
@@ -170,6 +214,7 @@ export async function createLaptopPackageServer({
         return fail(500, 'Pairing page unavailable. Use the terminal pairing code.');
       }
     }
+    if (privateTls && !request.socket.encrypted) return fail(403, 'Private pairing requires TLS.');
     const supplied = Buffer.from(request.headers.authorization ?? '');
     if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected))
       return fail(401, 'Pairing code required.');
@@ -200,7 +245,13 @@ export async function createLaptopPackageServer({
     } finally {
       await handle?.close();
     }
-  });
+  };
+  const server = privateTls
+    ? createHttpsServer(
+        { key: privateTls.key, cert: privateTls.cert, minVersion: 'TLSv1.2' },
+        handleRequest,
+      )
+    : createServer(handleRequest);
   server.requestTimeout = 30_000;
   server.headersTimeout = 15_000;
   server.maxConnections = 4;
@@ -211,12 +262,15 @@ export async function createLaptopPackageServer({
 export async function startLaptopServer(
   {
     port,
+    buildPinned = false,
+    privatePackages = false,
     signal,
     onMessage = console.log,
     onFailure = (error) => console.error(laptopServerFailureMessage(error)),
   },
   {
     startHotspot = startLaptopHotspot,
+    createPrivateTls = createPrivateLaptopTls,
     loadSigner = loadLaptopUpdateSigner,
     createPackageServer = createLaptopPackageServer,
     advertise = advertiseLaptop,
@@ -273,9 +327,11 @@ export async function startLaptopServer(
     hotspot = await startHotspot({ port, signal, onMessage, onDisconnect: disconnect });
     signal.throwIfAborted();
     const { host } = hotspot;
-    onMessage('Verifying local public state packages…');
+    const privateTls = privatePackages ? await createPrivateTls(host) : undefined;
+    onMessage(`Verifying local ${privatePackages ? 'private' : 'public'} state packages…`);
     result = await createPackageServer({
-      signer,
+      signer: buildPinned || privatePackages ? undefined : signer,
+      privateTls,
       pairingEndpoint: { host, port },
       hotspot,
       signal,
@@ -284,7 +340,9 @@ export async function startLaptopServer(
     const { server, availableStates } = result;
     if (!availableStates.length) {
       throw new LaptopServerConfigurationError(
-        'No verified state.sqlite files found. Restore public packages with pnpm map:public:restore STATE, then retry.',
+        privatePackages
+          ? 'No verified private state.sqlite files found. Build the private mobile catalogs and retry.'
+          : 'No verified state.sqlite files found. Restore public packages with pnpm map:public:restore STATE, then retry.',
       );
     }
     server.listen(port, host);
@@ -303,29 +361,40 @@ export async function startLaptopServer(
     signal.throwIfAborted();
     server.on('error', disconnect);
     pairingServer.on('error', disconnect);
-    try {
-      stopDiscovery = advertise(host, port, {
-        onError: () => onMessage('Nearby discovery is unavailable. Use QR or manual pairing.'),
-      });
-    } catch {
-      onMessage('Nearby discovery is unavailable. Use QR or manual pairing.');
+    if (!privatePackages) {
+      try {
+        stopDiscovery = advertise(host, port, {
+          onError: () => onMessage('Nearby discovery is unavailable. Use QR or manual pairing.'),
+        });
+      } catch {
+        onMessage('Nearby discovery is unavailable. Use QR or manual pairing.');
+      }
     }
     const { token, missingStates } = result;
-    const address = laptopAddress(host, port);
+    const address = laptopAddress(host, port).replace(
+      /^http:/,
+      privatePackages ? 'https:' : 'http:',
+    );
     const pairingUrl = `http://127.0.0.1:${pairingServer.address().port}/pair`;
+    const mode = privatePackages
+      ? 'Private catalogs use the encrypted connection from the current pairing QR.'
+      : buildPinned
+        ? 'Build-pinned mode: the app installs packages that match its compiled checksums.'
+        : `Signing fingerprint: ${signer.identity.keyId}`;
     onMessage(
-      `\nJoin the laptop hotspot on your phone: ${hotspot.networkName}\nOpen the pairing page on this laptop for the hotspot password, then scan the app pairing QR.\nOpen Outdoor → Settings → Maps → Add a map → From laptop\nPairing page: ${pairingUrl}\nLaptop address: ${address}\nPairing code: ${token}\nSigning fingerprint: ${signer.identity.keyId}\n${availableStates.length} verified public states available.`,
+      `\nJoin the laptop hotspot on your phone: ${hotspot.networkName}\nOpen the pairing page on this laptop for the hotspot password, then scan the app pairing QR.\nOpen Outdoor → Settings → Maps → Add a map → From laptop\nPairing page: ${pairingUrl}\nLaptop address: ${address}\n${privatePackages ? '' : `Pairing code: ${token}\n`}${mode}\n${availableStates.length} verified ${privatePackages ? 'private' : 'public'} states available.`,
     );
     if (missingStates.length)
       onMessage(
         `Missing or invalid states: ${missingStates.join(', ')}. Restore them and restart to add them.`,
       );
     onMessage(
-      'Keep this terminal open and the phone on the laptop hotspot. Transfers use local HTTP. Ctrl+C stops sharing; a hotspot started by this server is turned off.',
+      `Keep this terminal open and the phone on the laptop hotspot. Transfers use local ${privatePackages ? 'HTTPS' : 'HTTP'}. Ctrl+C stops sharing; a hotspot started by this server is turned off.`,
     );
-    onMessage(
-      `Phone reachability check: open ${address}/v1/catalog in Safari. "Pairing code required" means the hotspot server is reachable.`,
-    );
+    if (!privatePackages)
+      onMessage(
+        `Phone reachability check: open ${address}/v1/catalog in Safari. "Pairing code required" means the hotspot server is reachable.`,
+      );
     signal.addEventListener('abort', stop, { once: true });
     signal.throwIfAborted();
     return { ...result, hotspot, pairingUrl, close };

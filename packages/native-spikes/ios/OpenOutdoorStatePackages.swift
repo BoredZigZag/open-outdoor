@@ -5,7 +5,7 @@ import SQLite3
 import UIKit
 import UniformTypeIdentifiers
 
-/// Build-pinned or independently laptop-authorized public catalogs. Never writes user data.
+/// A separate protected registry for each state catalog channel.
 internal final class OpenOutdoorStatePackages {
   struct Pin: Codable {
     let state: String
@@ -15,6 +15,7 @@ internal final class OpenOutdoorStatePackages {
     let installedBytes: Int64
     let tilesBytes: Int64
     let tilesSha256: String
+    var generatedAt: String? = nil
     var update: OpenOutdoorStateUpdateTrust.Ticket? = nil
   }
   struct Entry: Codable {
@@ -25,7 +26,13 @@ internal final class OpenOutdoorStatePackages {
   }
   private var allowed: [Pin] = []
   private var updateTrust: OpenOutdoorStateUpdateTrust?
-  var laptopUpdatesEnabled: Bool { Bundle.main.bundleIdentifier == "org.openoutdoor.local" }
+  private let privateCatalogs: Bool
+  private var channel: String { privateCatalogs ? "private" : "public" }
+  var otherStorage: (() throws -> (active: Int64, rollback: Int64))?
+
+  init(privateCatalogs: Bool = false) { self.privateCatalogs = privateCatalogs }
+
+  var laptopUpdatesEnabled: Bool { !privateCatalogs && Bundle.main.bundleIdentifier == "org.openoutdoor.local" }
   func approveUpdateSigner(_ publicKey: String, fingerprint: String) throws {
     guard laptopUpdatesEnabled else { throw failure("Laptop-owned update trust is available in the local app build. Production catalog trust uses its separately provisioned release keyring.") }
     try trust().approve(publicKey, expectedFingerprint: fingerprint)
@@ -66,7 +73,7 @@ internal final class OpenOutdoorStatePackages {
   private func root() throws -> URL {
     let support = try manager.url(for: .applicationSupportDirectory, in: .userDomainMask,
       appropriateFor: nil, create: true)
-    let url = support.appendingPathComponent("PublicStatePackages", isDirectory: true)
+    let url = support.appendingPathComponent(privateCatalogs ? "PrivateStatePackages" : "PublicStatePackages", isDirectory: true)
     try OpenOutdoorFilePolicy.prepareDirectory(url, protection: .completeUntilFirstUserAuthentication)
     return url
   }
@@ -159,15 +166,21 @@ internal final class OpenOutdoorStatePackages {
     defer { sqlite3_close(db) }
     guard let value = try rows(db, "SELECT value FROM metadata WHERE key='manifest' AND length(value)<=1048576 LIMIT 1").first?.first,
       let object = try JSONSerialization.jsonObject(with: Data(value.utf8)) as? [String: Any],
-      object["channel"] as? String == "public", object["schemaVersion"] as? Int == 1,
+      object["channel"] as? String == channel, object["schemaVersion"] as? Int == 1,
       object["state"] as? String == pin.state,
-      object["classification"] as? String == "SOURCE_REDISTRIBUTABLE",
+      object["classification"] as? String == (privateCatalogs ? "PRIVATE_USER" : "SOURCE_REDISTRIBUTABLE"),
       object["tilesSha256"] as? String == pin.tilesSha256 else {
       throw failure("State catalog compatibility or classification failed.")
     }
     if let ticket = pin.update {
       let manifest = try trust().verify(ticket, installed: true)
       guard object["generatedAt"] as? String == manifest.generatedAt, object["name"] as? String == manifest.name else { throw failure("State update name or packaging date does not match its signature.") }
+    }
+    if privateCatalogs {
+      guard object["generatedAt"] as? String == pin.generatedAt, object["name"] as? String == pin.name,
+        pin.generatedAt.flatMap(OpenOutdoorStateUpdateTrust.date) != nil, object["tilesBytes"] as? Int64 == pin.tilesBytes else {
+        throw failure("Private state catalog does not match its paired inventory.")
+      }
     }
     return object
   }
@@ -267,7 +280,7 @@ internal final class OpenOutdoorStatePackages {
   func list() throws -> String {
     let result = try entries().map { entry -> [String: Any] in
       if entry.quarantined == true {
-        return ["schemaVersion": 1, "channel": "public", "state": entry.current.state,
+        return ["schemaVersion": 1, "channel": channel, "state": entry.current.state,
           "name": entry.current.name, "sha256": entry.current.sha256, "featureCount": 0,
           "installedBytes": entry.current.installedBytes, "generatedAt": "", "maximumZoom": 10,
           "bounds": [-180, -85, 180, 85], "visible": false, "canRollback": false,
@@ -286,12 +299,36 @@ internal final class OpenOutdoorStatePackages {
     return String(data: try JSONSerialization.data(withJSONObject: result), encoding: .utf8)!
   }
   func supportedPins() -> [Pin] { allowed }
+  func referenceStorage() throws -> (active: Int64, rollback: Int64) {
+    let active = try entries()
+    return (active.reduce(0) { $0 + $1.current.installedBytes },
+      active.reduce(0) { $0 + ($1.previous?.installedBytes ?? 0) })
+  }
+  func privateLaptopPin(_ pin: Pin) throws -> Pin {
+    guard privateCatalogs, pin.update == nil, pin.state.range(of: "^[A-Z]{2}$", options: .regularExpression) != nil,
+      !pin.name.isEmpty, pin.name.utf8.count <= 80, pin.name.rangeOfCharacter(from: .controlCharacters) == nil,
+      pin.sha256.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
+      pin.tilesSha256.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
+      pin.bytes > 0, pin.bytes <= ceiling, pin.tilesBytes > 127, pin.tilesBytes <= ceiling,
+      pin.installedBytes == pin.bytes + pin.tilesBytes, pin.installedBytes <= ceiling,
+      pin.generatedAt.flatMap(OpenOutdoorStateUpdateTrust.date) != nil else {
+      throw failure("The laptop returned an invalid private state catalog.")
+    }
+    return pin
+  }
   func preflight(_ pin: Pin, download: Bool = false) throws {
-    guard pin.update != nil || allowed.contains(where: { $0.state == pin.state && $0.sha256 == pin.sha256 && $0.bytes == pin.bytes }) else {
+    guard privateCatalogs || pin.update != nil || allowed.contains(where: { $0.state == pin.state && $0.sha256 == pin.sha256 && $0.bytes == pin.bytes }) else {
       throw failure("This state requires a newer supported app build.")
     }
     let active = try entries()
-    if let ticket = pin.update {
+    if privateCatalogs {
+      _ = try privateLaptopPin(pin)
+      if let current = active.first(where: { $0.current.state == pin.state }), current.quarantined != true,
+        let previous = current.current.generatedAt.flatMap(OpenOutdoorStateUpdateTrust.date),
+        let next = pin.generatedAt.flatMap(OpenOutdoorStateUpdateTrust.date), next < previous {
+        throw failure("An older private state snapshot was rejected. Use explicit rollback for the previous version.")
+      }
+    } else if let ticket = pin.update {
       try verifyUpdate(pin)
       let manifest = try trust().verify(ticket)
       if let current = active.first(where: { $0.current.state == pin.state }), current.quarantined != true,
@@ -303,13 +340,14 @@ internal final class OpenOutdoorStatePackages {
     } else if try trust().hasAcceptedUpdate(pin.state) {
       throw failure("Use a signed state update or explicit rollback instead of installing an older build-pinned file.")
     }
-    let current = active.reduce(baselineReserve) { $0 + $1.current.installedBytes }
+    let other = try otherStorage?() ?? (active: 0, rollback: 0)
+    let current = active.reduce(baselineReserve + other.active) { $0 + $1.current.installedBytes }
     let replaced = active.first(where: { $0.current.state == pin.state })
     let incomingCombined = current - (replaced?.current.installedBytes ?? 0) + pin.installedBytes
     guard incomingCombined <= ceiling else {
       throw failure("Installed reference catalogs exceed 3 GiB. Remove a state package first.")
     }
-    let rollback = active.reduce(Int64(0)) { $0 + ($1.previous?.installedBytes ?? 0) }
+    let rollback = active.reduce(other.rollback) { $0 + ($1.previous?.installedBytes ?? 0) }
     let required = current + rollback + incomingCombined + max(baselineReserve, incomingCombined / 4) + reserve + (download ? pin.bytes : 0)
     let free = (try manager.attributesOfFileSystem(forPath: root().path)[.systemFreeSize] as? NSNumber)?.int64Value ?? 0
     guard free >= required else { throw failure("Not enough free space for this state, rollback and reserve. Remove a state package or free storage first.") }
@@ -435,7 +473,7 @@ internal final class OpenOutdoorStatePackages {
       SELECT json_object('id',f.id,'bounds',json_extract(f.summary,'$.bounds'),
         'properties',json_object('id',f.id,'kind','poi','name',substr(json_extract(f.summary,'$.properties.name'),1,200),
           'unit',substr(json_extract(f.summary,'$.properties.unit'),1,200),'category',substr(json_extract(f.summary,'$.properties.category'),1,80),
-          'sourceId',substr(json_extract(f.summary,'$.properties.sourceId'),1,200),'origin','public-catalog'))
+          'sourceId',substr(json_extract(f.summary,'$.properties.sourceId'),1,200),'origin',json_extract(f.summary,'$.properties.origin')))
       FROM spatial s JOIN features f ON f.ordinal=s.ordinal
       WHERE s.east>=CAST(? AS REAL) AND s.west<=CAST(? AS REAL)
         AND s.north>=CAST(? AS REAL) AND s.south<=CAST(? AS REAL)

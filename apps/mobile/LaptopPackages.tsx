@@ -96,7 +96,7 @@ function DownloadSummary({ service }: { service: StatePackagesService }) {
               primary
               icon="layers"
               label="Download all"
-              hint="Install all available public packages and updates. Skip current packages and those awaiting trust."
+              hint="Install available packages and updates. Skip packages that are current or awaiting trust."
               disabled={service.busy}
               onPress={service.installAllFromLaptop}
             />
@@ -186,9 +186,11 @@ function PackageList({ service }: { service: StatePackagesService }) {
 export function LaptopPackages({
   service,
   embedded = false,
+  privateOnly = false,
 }: {
   readonly service: StatePackagesService;
   readonly embedded?: boolean;
+  readonly privateOnly?: boolean;
 }) {
   const palette = usePalette();
   const [open, setOpen] = useState(embedded);
@@ -206,11 +208,16 @@ export function LaptopPackages({
   }, [embedded, laptopAvailable, disconnectLaptop]);
   const pairing = useLaptopPairing(
     open && service.laptopAvailable && !service.laptopCatalog,
-    service.connectLaptop,
+    (nextAddress, nextCode, nextSigner, certificate) => {
+      if (privateOnly && !certificate)
+        throw new Error('Scan the private pairing QR on the laptop.');
+      return service.connectLaptop(nextAddress, nextCode, nextSigner, certificate);
+    },
     (value) => {
       setAddress(value);
       setCode('');
     },
+    !privateOnly,
   );
   // Announce outcomes, while the transfer's changing byte counter remains readable on demand.
   useAnnouncement(
@@ -251,8 +258,9 @@ export function LaptopPackages({
         <>
           {!service.laptopCatalog && (
             <Text>
-              Start the server on your laptop, then join its Wi-Fi hotspot in phone Settings. Scan
-              the pairing QR on the laptop, or enter its address and code.
+              {privateOnly
+                ? 'Join the laptop’s Wi-Fi hotspot and scan its private pairing QR to start an encrypted session.'
+                : 'Start the server on your laptop, then join its Wi-Fi hotspot in phone Settings. Scan the pairing QR on the laptop, or enter its address and code.'}
             </Text>
           )}
           {!service.laptopAvailable ? (
@@ -277,15 +285,17 @@ export function LaptopPackages({
                         >
                           {pairing.status}
                         </Text>{' '}
-                        <ProductButton
-                          label="Search again"
-                          hint="Search the laptop hotspot for five seconds"
-                          disabled={service.busy || pairing.discovering || pairing.scanning}
-                          busy={pairing.discovering}
-                          onPress={() => {
-                            void pairing.discover();
-                          }}
-                        />
+                        {!privateOnly && (
+                          <ProductButton
+                            label="Search again"
+                            hint="Search the laptop hotspot for five seconds"
+                            disabled={service.busy || pairing.discovering || pairing.scanning}
+                            busy={pairing.discovering}
+                            onPress={() => {
+                              void pairing.discover();
+                            }}
+                          />
+                        )}
                       </View>
                       {pairing.laptops.map((laptop) => (
                         <View key={laptop.address} style={{ gap: 6 }}>
@@ -312,15 +322,17 @@ export function LaptopPackages({
                           void pairing.scan();
                         }}
                       />
-                      <ProductButton
-                        label="Enter address and code"
-                        hint="Pair manually using the values on your laptop"
-                        expanded={manualOpen}
-                        onPress={() => setManualOpen(!manualOpen)}
-                      />
+                      {!privateOnly && (
+                        <ProductButton
+                          label="Enter address and code"
+                          hint="Pair manually using the values on your laptop"
+                          expanded={manualOpen}
+                          onPress={() => setManualOpen(!manualOpen)}
+                        />
+                      )}
                     </>
                   )}
-                  {(!pairing.available || manualOpen) && (
+                  {!privateOnly && (!pairing.available || manualOpen) && (
                     <>
                       <Text>Laptop address</Text>
                       <TextInput
@@ -404,6 +416,9 @@ export function LaptopPackages({
               )}
               {service.laptopCatalog && (
                 <>
+                  {service.laptopCatalog.channel === 'private' && (
+                    <Text>Private catalogs · Encrypted laptop session</Text>
+                  )}
                   <DownloadSummary service={service} />
                   {service.laptopCatalog.signerFingerprint && (
                     <ProductButton

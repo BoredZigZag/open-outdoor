@@ -45,6 +45,19 @@ Nearby discovery searches the hotspot for five seconds. If discovery is unavaila
 
 For [signed state updates](LAPTOP_STATE_UPDATES.md), scan or compare the signing fingerprint and explicitly choose **Trust updates**. Update trust is separate from Wi-Fi access and pairing. Matching build-pinned packages remain available without approving update trust. Failed or cancelled downloads retain the installed package; verification and activation reuse the atomic installer.
 
+## Private state catalogs
+
+Use an iPhone build with **Maps → Private data → Download private catalogs**. Build mobile catalogs from the active state snapshots in the laptop’s ignored `PrivateData` directory, then start private sharing after the public session is complete.
+
+```powershell
+pnpm map:private:states:build --resume
+pnpm map:laptop --private
+```
+
+The builder checks the active private manifests and packages features, tiles and verified attachments into SQLite under `PrivateData/mobile-state-packages/US`. Use `--states NY CA` to rebuild selected states. The catalog list is verified at server startup. OpenSSL 3 generates a short-lived TLS certificate for each session. On Windows the launcher uses Git for Windows’ OpenSSL by default, and `OPEN_OUTDOOR_OPENSSL` can point to another OpenSSL 3 executable.
+
+Join the laptop’s hotspot and scan the private pairing page with **Download private catalogs** on the iPhone. The QR pins the certificate for that connection. The app authenticates the certificate before sending the pairing code or receiving catalog bytes. Choose an individual state or **Download all**. Installed private state catalogs have their own visibility, rollback and removal controls under **Private data**. Public and private state catalogs share the reference storage budget, so the available space shown by iOS and the combined catalog size determine how many can be installed.
+
 ## Stop and restart
 
 Press **Ctrl+C** to close listeners/discovery, expire the pairing code and release the signing lock. If this server turned the hotspot on, it turns it off. If the hotspot was already on before startup, it leaves it on for its other users.
@@ -63,6 +76,7 @@ The narrow per-port firewall rule remains for later starts and is refreshed with
 - **Safari reachability:** while on the hotspot, open the displayed laptop address with `/v1/catalog` appended in iPhone Safari. `Pairing code required.` confirms reachability without putting a code in a URL. If it hangs, verify the hotspot/server, phone's selected network, VPN/proxy settings and scoped firewall rule.
 - **Safari works but the app fails:** allow Open Outdoor under **iPhone Settings → Privacy & Security → Local Network**, reconnect and read the exact error. An older app may need a build containing numeric-IP HTTP policy and actionable native errors.
 - **Old QR/address or hotspot stopped:** restart the server, join its current hotspot and scan its current pairing page.
+- **This app build cannot approve laptop updates:** restart the server with `pnpm map:laptop --build-pinned` and scan its new pairing QR. The app accepts downloads that match its compiled state package checksums. A state that has already accepted a signed update still requires a signed update for replacement.
 
 Pairing has a 30-second network timeout; package transfers have a 15-minute limit. Startup explains an occupied port, signing-writer conflict or missing verified packages. Low-space and integrity failures preserve the active package.
 
@@ -74,7 +88,7 @@ The read-only server exposes `/v1/catalog` and `/v1/packages/STATE`, requires a 
 
 Bonjour publishes only the selected hotspot address, port, protocol version and random temporary service/host name. It never publishes the Wi-Fi password, session code, signing fingerprint or machine/account name. App pairing QR input remains capped at 1 KiB and contains only its validated type/version, address, session code and optional public fingerprint. Older IPv4/IPv6 payloads remain parseable for protocol compatibility; current laptop startup is Windows hotspot-only.
 
-Public file paths stay within the public root. Invalid classifications, duplicates, escaping symlinks, corrupt bytes and unsupported sizes fail closed. Each download is reverified before streaming. Private packages, notes, GPS recordings and private imports are never served or uploaded.
+Package paths stay within the selected channel’s root. Invalid classifications, duplicates, escaping symlinks, corrupt bytes and unsupported sizes fail closed. Each download is reverified before streaming. Private mode serves only the verified private state packages over its paired TLS connection. Notes, GPS recordings and imported datasets are outside both package roots.
 
 The phone uses an ephemeral URLSession without cookies, disk cache, saved credentials or cellular transfer. Redirects are rejected. Catalogs are capped at 64 KiB/50 states. Downloads are length-checked, streamed to temporary storage and installed through existing checksum, SQLite, embedded-tile, storage-reserve and atomic-activation checks. iOS declares Local Network/Bonjour permissions and scoped numeric IP/CIDR HTTP allowances without a global arbitrary-load exception. Native policy changes require a new iOS build.
 

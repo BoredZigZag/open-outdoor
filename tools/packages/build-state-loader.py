@@ -49,14 +49,14 @@ def compact(value):
     return json.dumps(value, ensure_ascii=False, separators=(',', ':'))
 
 
-def visitor_summary(summary):
+def visitor_summary(summary, origin='public-catalog'):
     properties = dict(summary['properties'])
     for key in ('name', 'unit'):
         value = properties.get(key)
         if not isinstance(value, str):
             properties['source' + key.title()] = value
             properties[key] = '' if value is None else str(value)
-    properties['origin'] = 'public-catalog'
+    properties['origin'] = origin
     return {**summary, 'properties': properties}
 
 
@@ -111,7 +111,7 @@ def dimension_parts(g, dimension):
     return []
 
 
-def build_tiles(features, target, max_zoom=MAX_ZOOM):
+def build_tiles(features, target, max_zoom=MAX_ZOOM, title='Public outdoor reference'):
     geometries = []
     for ordinal, feature in enumerate(features, 1):
         geometries.append(display_geometry(feature['geometry']))
@@ -171,7 +171,7 @@ def build_tiles(features, target, max_zoom=MAX_ZOOM):
             'min_lon_e7': -1800000000, 'min_lat_e7': -850511287,
             'max_lon_e7': 1800000000, 'max_lat_e7': 850511287,
             'center_zoom': 5, 'center_lon_e7': 0, 'center_lat_e7': 0},
-            {'name': 'Public outdoor reference', 'vector_layers': [{'id': 'outdoors',
+            {'name': title, 'vector_layers': [{'id': 'outdoors',
               'fields': {'id': 'String', 'kind': 'String', 'name': 'String', 'category': 'String'}}]})
     return count
 
@@ -195,11 +195,22 @@ def build_state(state, base, max_zoom=MAX_ZOOM):
             raise ValueError('Private record rejected')
         if f['id'] not in indexed:
             raise ValueError('Missing source index record')
+    info = {'schemaVersion': 1, 'channel': 'public', 'classification': 'SOURCE_REDISTRIBUTABLE',
+        'state': state['state'], 'name': state['name'], 'featureCount': len(features),
+        'sourceSha256': digest(source), 'generatedAt': manifest['generatedAt'],
+        'sourceIndexSha256': digest(base / 'index.json')}
+    return write_catalog(base / 'state.sqlite', features, indexed, info, max_zoom,
+        '; '.join(manifest['rights']['attribution']),
+        (base / 'DATA_NOTICES.md').read_text(encoding='utf-8'))
+
+
+def write_catalog(target, features, indexed, info, max_zoom, attribution, notices, attachments=None):
+    private = info['channel'] == 'private'
     with tempfile.TemporaryDirectory(prefix='state-', dir=scratch_root()) as workspace:
         tile_file = pathlib.Path(workspace) / 'map.pmtiles'
-        print(f'Building {state["state"]}: {len(features)} catalog records', flush=True)
-        tile_count = build_tiles(features, tile_file, max_zoom)
-        target = base / 'state.sqlite'
+        print(f'Building {info["state"]}: {len(features)} catalog records', flush=True)
+        tile_count = build_tiles(features, tile_file, max_zoom,
+            'Private outdoor reference' if private else 'Public outdoor reference')
         temporary = pathlib.Path(workspace) / 'state.sqlite'
         db = sqlite3.connect(temporary)
         db.executescript('''PRAGMA application_id=1330590548; PRAGMA user_version=1;
@@ -211,7 +222,8 @@ def build_state(state, base, max_zoom=MAX_ZOOM):
           CREATE TABLE assets(id INTEGER PRIMARY KEY,data BLOB NOT NULL);''')
         bounds = [180, 90, -180, -90]
         for ordinal, feature in enumerate(features, 1):
-            summary = visitor_summary(indexed[feature['id']])
+            summary = visitor_summary(indexed[feature['id']],
+                'private-catalog' if private else 'public-catalog')
             # Preserve existing source IDs so cross-state records and place journals keep identity.
             b, p = summary['bounds'], summary['properties']
             db.execute('INSERT INTO features VALUES(?,?,?,?)',
@@ -222,25 +234,24 @@ def build_state(state, base, max_zoom=MAX_ZOOM):
             bounds = [min(bounds[0], b[0]), min(bounds[1], b[1]),
                       max(bounds[2], b[2]), max(bounds[3], b[3])]
         tile_bytes = tile_file.stat().st_size
-        info = {'schemaVersion': 1, 'channel': 'public', 'classification': 'SOURCE_REDISTRIBUTABLE',
-            'state': state['state'], 'name': state['name'], 'featureCount': len(features),
-            'sourceSha256': digest(source), 'generatedAt': manifest['generatedAt'],
-            'sourceIndexSha256': digest(base / 'index.json'),
+        info = {**info,
             'tilesSha256': digest(tile_file), 'tilesBytes': tile_bytes,
             'maximumZoom': max_zoom, 'tileCount': tile_count, 'bounds': bounds,
-            'attribution': '; '.join(manifest['rights']['attribution']),
-            'notices': (base / 'DATA_NOTICES.md').read_text(encoding='utf-8')}
+            'attribution': attribution, 'notices': notices}
         db.execute('INSERT INTO metadata VALUES(?,?)', ('manifest', compact(info)))
         db.execute('INSERT INTO assets VALUES(1,zeroblob(?))', (tile_bytes,))
         with db.blobopen('assets', 'data', 1) as blob, tile_file.open('rb') as tiles:
             while chunk := tiles.read(1024 * 1024):
                 blob.write(chunk)
+        if attachments:
+            db.execute('CREATE TABLE attachments(name TEXT PRIMARY KEY,data BLOB NOT NULL)')
+            db.executemany('INSERT INTO attachments VALUES(?,?)', attachments.items())
         db.commit()
         assert db.execute('PRAGMA quick_check').fetchone()[0] == 'ok'
         db.close()
         os.replace(temporary, target)
     info.pop('notices')
-    return {**info, 'file': f'{state["state"]}/state.sqlite', 'sha256': digest(target),
+    return {**info, 'file': f'{info["state"]}/state.sqlite', 'sha256': digest(target),
             'bytes': target.stat().st_size, 'installedBytes': target.stat().st_size + tile_bytes}
 
 

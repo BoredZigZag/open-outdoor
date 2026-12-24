@@ -151,6 +151,7 @@ it('shows package visibility and routes public and private coverage to Explore',
       {
         state: 'NY',
         name: 'Synthetic New York',
+        channel: 'public',
         visible: true,
         bounds,
         featureCount: 1,

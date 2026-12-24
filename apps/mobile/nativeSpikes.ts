@@ -110,8 +110,14 @@ interface OpenOutdoorNativeSpikesModule {
   ) => { remove: () => void };
   readonly laptopUpdatesEnabled: boolean;
   readonly loadStatePackages: (registry: string) => Promise<string>;
+  readonly loadPrivateStatePackages: () => Promise<string>;
   readonly pickStatePackage: () => Promise<string | null>;
   readonly connectLaptopPackages: (address: string, code: string) => Promise<string>;
+  readonly connectPrivateLaptopPackages: (
+    address: string,
+    code: string,
+    certificate: string,
+  ) => Promise<string>;
   readonly connectLaptopUpdates: (
     address: string,
     code: string,
@@ -131,6 +137,7 @@ interface OpenOutdoorNativeSpikesModule {
   readonly cancelLaptopPackage: () => Promise<void>;
   readonly disconnectLaptopPackages: () => Promise<void>;
   readonly changeStatePackage: (state: string, action: string) => Promise<string>;
+  readonly changePrivateStatePackage: (state: string, action: string) => Promise<string>;
   readonly searchStatePackages: (query: string, filter: OutdoorPlaceFilter) => Promise<string>;
   readonly statePackageDetail: (id: string) => Promise<string | null>;
   readonly statePackagePlaces: (bounds: readonly number[]) => Promise<string>;
@@ -200,6 +207,12 @@ export const nativeSpikes = {
   statePackagesAvailable: typeof module?.loadStatePackages === 'function',
   statePackagePlacesAvailable: typeof module?.statePackagePlaces === 'function',
   laptopPackagesAvailable: typeof module?.connectLaptopPackages === 'function',
+  privateLaptopPackagesAvailable:
+    typeof module?.connectPrivateLaptopPackages === 'function' &&
+    typeof module?.loadPrivateStatePackages === 'function' &&
+    typeof module?.changePrivateStatePackage === 'function',
+  connectPrivateLaptopPackages: (address: string, code: string, certificate: string) =>
+    requiredModule().connectPrivateLaptopPackages(address, code, certificate),
   laptopUpdatesAvailable:
     module?.laptopUpdatesEnabled === true && typeof module?.connectLaptopUpdates === 'function',
   connectLaptopUpdates: (address: string, code: string, fingerprint: string) =>
@@ -224,9 +237,12 @@ export const nativeSpikes = {
   cancelLaptopPackage: () => requiredModule().cancelLaptopPackage(),
   disconnectLaptopPackages: () => requiredModule().disconnectLaptopPackages(),
   loadStatePackages: (registry: string) => requiredModule().loadStatePackages(registry),
+  loadPrivateStatePackages: () => requiredModule().loadPrivateStatePackages(),
   pickStatePackage: () => requiredModule().pickStatePackage(),
   changeStatePackage: (state: string, action: string) =>
     requiredModule().changeStatePackage(state, action),
+  changePrivateStatePackage: (state: string, action: string) =>
+    requiredModule().changePrivateStatePackage(state, action),
   searchStatePackages: (query: string, filter: OutdoorPlaceFilter = 'all') =>
     requiredModule().searchStatePackages(query, filter),
   statePackageDetail: (id: string) => requiredModule().statePackageDetail(id),

@@ -1,10 +1,13 @@
 import ExpoModulesCore
 import Foundation
+import Security
 
 /// Foreground-only transfer. Credentials and the connection remain in memory.
 /// All methods and URLSession callbacks share the state-package serial queue.
 internal final class OpenOutdoorLaptopPackages: NSObject, URLSessionDataDelegate, URLSessionDownloadDelegate {
-  private let store: OpenOutdoorStatePackages
+  private let publicStore: OpenOutdoorStatePackages
+  private let privateStore: OpenOutdoorStatePackages
+  private var store: OpenOutdoorStatePackages { privateTrustAnchor == nil ? publicStore : privateStore }
   private let queue: DispatchQueue
   private var session: URLSession?
   private var task: URLSessionTask?
@@ -12,6 +15,7 @@ internal final class OpenOutdoorLaptopPackages: NSObject, URLSessionDataDelegate
   private var baseURL: URL?
   private var pairingCode = ""
   private var expectedFingerprint = ""
+  private var privateTrustAnchor: SecCertificate?
   private var signingPublicKey = ""
   private var catalogCache: Data?
   private var offered: [OpenOutdoorStatePackages.Pin] = []
@@ -22,8 +26,9 @@ internal final class OpenOutdoorLaptopPackages: NSObject, URLSessionDataDelegate
   private var phase = "idle"
   private let catalogLimit = 64 * 1024
 
-  init(store: OpenOutdoorStatePackages, queue: DispatchQueue) {
-    self.store = store
+  init(store: OpenOutdoorStatePackages, privateStore: OpenOutdoorStatePackages, queue: DispatchQueue) {
+    self.publicStore = store
+    self.privateStore = privateStore
     self.queue = queue
   }
   private func failure(_ message: String) -> NSError {
@@ -58,11 +63,19 @@ internal final class OpenOutdoorLaptopPackages: NSObject, URLSessionDataDelegate
     task = download ? next.downloadTask(with: request) : next.dataTask(with: request)
     task?.resume()
   }
-  func connect(_ input: String, code: String, fingerprint: String = "", promise: Promise) {
+  func connect(_ input: String, code: String, fingerprint: String = "", privateCertificate: String = "", promise: Promise) {
     guard pending == nil else { promise.reject(OpenOutdoorLaptopException("LAPTOP_BUSY", "Wait for the current transfer or cancel it.")); return }
     disconnect()
     do {
-      baseURL = try OpenOutdoorLaptopEndpoint.url(input)
+      if !privateCertificate.isEmpty {
+        guard fingerprint.isEmpty, privateCertificate.utf8.count <= 768,
+          let bytes = Data(base64Encoded: privateCertificate), bytes.count <= 576,
+          let anchor = SecCertificateCreateWithData(nil, bytes as CFData) else {
+          throw failure("Scan the current private pairing QR code on the laptop.")
+        }
+        privateTrustAnchor = anchor
+      }
+      baseURL = try OpenOutdoorLaptopEndpoint.url(input, privateCatalogs: privateTrustAnchor != nil)
       guard code.utf8.count == 32, code.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil else {
         throw failure("Paste the 32-character pairing code shown in the laptop terminal.")
       }
@@ -100,6 +113,7 @@ internal final class OpenOutdoorLaptopPackages: NSObject, URLSessionDataDelegate
     pairingCode = ""
     offered = []
     expectedFingerprint = ""
+    privateTrustAnchor = nil
     signingPublicKey = ""
     catalogCache = nil
   }
@@ -142,6 +156,25 @@ internal final class OpenOutdoorLaptopPackages: NSObject, URLSessionDataDelegate
       return "State download size does not match this app's supported package."
     }
     return nil
+  }
+  func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                  completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+    guard self.session === session else { completionHandler(.cancelAuthenticationChallenge, nil); return }
+    guard let anchor = privateTrustAnchor else { completionHandler(.performDefaultHandling, nil); return }
+    let protection = challenge.protectionSpace
+    guard protection.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+      let baseURL, OpenOutdoorLaptopEndpoint.matchesResolvedAddress(protection.host, url: baseURL),
+      let trust = protection.serverTrust else {
+      completionHandler(.cancelAuthenticationChallenge, nil); return
+    }
+    guard SecTrustSetPolicies(trust, SecPolicyCreateSSL(true, protection.host as CFString)) == errSecSuccess,
+      SecTrustSetAnchorCertificates(trust, [anchor] as CFArray) == errSecSuccess,
+      SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
+      SecTrustEvaluateWithError(trust, nil) else {
+      failureReason = "The laptop certificate did not match the private pairing QR. Scan the current page."
+      completionHandler(.cancelAuthenticationChallenge, nil); return
+    }
+    completionHandler(.useCredential, URLCredential(trust: trust))
   }
   func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                   newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
@@ -205,6 +238,20 @@ internal final class OpenOutdoorLaptopPackages: NSObject, URLSessionDataDelegate
   private func catalogResult(_ data: Data) throws -> String {
       guard let catalog = try JSONSerialization.jsonObject(with: data) as? [String: Any],
         let packages = catalog["packages"] as? [[String: Any]], packages.count <= 50 else { throw failure("The laptop's state list is not supported.") }
+      if privateTrustAnchor != nil {
+        guard catalog["schemaVersion"] as? Int == 3, catalog["channel"] as? String == "private" else {
+          throw failure("This connection did not offer private state catalogs.")
+        }
+        var seen = Set<String>()
+        let pins = try packages.map { item -> OpenOutdoorStatePackages.Pin in
+          let pin = try JSONDecoder().decode(OpenOutdoorStatePackages.Pin.self, from: JSONSerialization.data(withJSONObject: item))
+          guard seen.insert(pin.state).inserted else { throw failure("The private state list contains duplicate states.") }
+          return try store.privateLaptopPin(pin)
+        }
+        let result: [String: Any] = ["packages": packages, "channel": "private", "unsupportedCount": 0]
+        offered = pins
+        return String(data: try JSONSerialization.data(withJSONObject: result), encoding: .utf8)!
+      }
       if catalog["schemaVersion"] as? Int == 2 {
         guard let identity = catalog["signingKey"] as? [String: String], let publicKey = identity["publicKey"],
           let id = identity["keyId"], try OpenOutdoorStateUpdateTrust.fingerprint(publicKey) == id,

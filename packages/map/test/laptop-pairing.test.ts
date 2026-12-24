@@ -84,3 +84,25 @@ it('version-two QR pairing carries an independent signing fingerprint', () => {
       parseLaptopPairingQr(JSON.stringify({ ...pair, version: 2, signerFingerprint: value })),
     ).toThrow('Scan the pairing QR code');
 });
+
+it('private pairing requires a certificate and a hotspot HTTPS address', () => {
+  const address = 'https://192.168.137.1:8765';
+  const anchorCertificate = 'd'.repeat(512);
+  const privatePair = { ...pair, address, version: 3, anchorCertificate };
+  expect(parseLaptopPairingQr(JSON.stringify(privatePair))).toEqual({
+    address,
+    pairingCode,
+    anchorCertificate,
+  });
+  for (const candidate of [
+    { ...privatePair, version: 1 },
+    { ...privatePair, address: 'http://192.168.137.1:8765' },
+    { ...privatePair, address: 'https://203.0.113.5:8765' },
+    { ...privatePair, address: 'https://[fd00::20]:8765' },
+    { ...privatePair, anchorCertificate: '' },
+  ]) {
+    expect(() => parseLaptopPairingQr(JSON.stringify(candidate))).toThrow(
+      'Scan the pairing QR code',
+    );
+  }
+});

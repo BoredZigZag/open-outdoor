@@ -1,16 +1,27 @@
 export class LaptopServerConfigurationError extends Error {}
 
-/** The Windows hotspot chooses the interface; callers can only choose the port. */
+/** The Windows hotspot chooses the interface. */
 export function laptopServerOptions(args) {
-  if (args.length === 0) return { port: 8765 };
-  if (args.length !== 2 || args[0] !== '--port' || !args[1])
+  const buildPinned = args.includes('--build-pinned');
+  const privatePackages = args.includes('--private');
+  const portArgs = args.filter((arg) => arg !== '--build-pinned' && arg !== '--private');
+  if (
+    (buildPinned && privatePackages) ||
+    args.length !== portArgs.length + Number(buildPinned) + Number(privatePackages) ||
+    (portArgs.length !== 0 && (portArgs.length !== 2 || portArgs[0] !== '--port' || !portArgs[1]))
+  )
     throw new LaptopServerConfigurationError(
-      'Usage: pnpm map:laptop [--port PORT]. The server starts and uses the laptop hotspot automatically; --host is no longer supported.',
+      'Usage: pnpm map:laptop [--port PORT] [--build-pinned | --private]. The server starts and uses the laptop hotspot automatically; --host is no longer supported.',
     );
-  const port = Number(args[1]);
-  if (!/^[0-9]{4,5}$/.test(args[1]) || !Number.isInteger(port) || port < 1024 || port > 65535)
+  const portText = portArgs[1] ?? '8765';
+  const port = Number(portText);
+  if (!/^[0-9]{4,5}$/.test(portText) || port < 1024 || port > 65535)
     throw new LaptopServerConfigurationError('Choose a port between 1024 and 65535.');
-  return { port };
+  return {
+    port,
+    ...(buildPinned ? { buildPinned } : {}),
+    ...(privatePackages ? { privatePackages } : {}),
+  };
 }
 
 /** Print actionable, bounded guidance; raw system errors can contain local paths. */
