@@ -143,7 +143,7 @@
             "postActivationReserveBytes"
           ],
           "properties": {
-            "combinedInstalledMaximumBytes": { "const": 3221225472 },
+            "combinedInstalledMaximumBytes": { "const": 10737418240 },
             "minimumWorkspaceBytes": { "const": 1073741824 },
             "postActivationReserveBytes": { "const": 2147483648 }
           }

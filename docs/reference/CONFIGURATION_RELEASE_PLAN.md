@@ -81,7 +81,7 @@ An app rejects an incompatible, corrupt, expired-required, replayed, unsigned/in
 - Retain old compatible catalog until first successful launch/integrity check.
 - On failure, restore old catalog pointer without rolling back private user data.
 
-The combined active public and private catalog ceiling is 3 GiB. Public and private reports remain separate, but neither channel may treat the ceiling as its own independent allowance.
+Public and private catalogs share a 10 GiB active storage ceiling.
 
 ## 8. Application, catalog, and backup compatibility
 

@@ -58,7 +58,7 @@
       }
     },
     "catalog": {
-      "combinedInstalledMaximumBytes": 3221225472,
+      "combinedInstalledMaximumBytes": 10737418240,
       "minimumWorkspaceBytes": 1073741824,
       "postActivationReserveBytes": 2147483648
     }

@@ -60,7 +60,7 @@ The numeric elevation thresholds in the test plan remain binding. Camping evalua
 
 ## 7. Storage preflight formula
 
-The 3 GiB installed reference ceiling is a **combined total across active public and private reference catalogs**, excluding private user data.
+The 10 GiB installed reference ceiling is a **combined total across active public and private reference catalogs**, excluding private user data.
 
 Required free space before activation is calculated, not estimated:
 
@@ -71,7 +71,7 @@ current_active_combined_catalog_bytes
 + 2 GiB post_activation_reserve
 ```
 
-The coordinator reuses the current active catalog as the rollback copy; an implementation that creates another full copy must add that copy to the formula. For the maximum 3 GiB current plus 3 GiB incoming profile, the formula requires at least 9 GiB free. The UI displays the exact byte calculation and offers region/media reduction; it never evicts private user data.
+The coordinator reuses the current active catalog as the rollback copy. Add any separately retained rollback copies and temporary transfer files to the preflight calculation. At 10 GiB current and 10 GiB incoming, the base formula requires 24.5 GiB free, including 2.5 GiB of workspace and a 2 GiB reserve. The UI displays the exact byte calculation and offers region/media reduction. It never evicts private user data.
 
 ## 8. Test-case granularity
 

@@ -62,7 +62,8 @@ internal final class OpenOutdoorStatePackages {
   private var registryRecovered = false
   private let manager = FileManager.default
   private let baselineReserve: Int64 = 1024 * 1024 * 1024
-  private let ceiling: Int64 = 3 * 1024 * 1024 * 1024
+  private let combinedCatalogLimitGiB: Int64 = 10
+  private let packageLimit: Int64 = 3 * 1024 * 1024 * 1024
   private let reserve: Int64 = 2 * 1024 * 1024 * 1024
   private let registryLimit = 1024 * 1024 // Up to fifty current/previous signed proofs; still bounded.
 
@@ -315,8 +316,8 @@ internal final class OpenOutdoorStatePackages {
       !pin.name.isEmpty, pin.name.utf8.count <= 80, pin.name.rangeOfCharacter(from: .controlCharacters) == nil,
       pin.sha256.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
       pin.tilesSha256.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
-      pin.bytes > 0, pin.bytes <= ceiling, pin.tilesBytes > 127, pin.tilesBytes <= ceiling,
-      pin.installedBytes == pin.bytes + pin.tilesBytes, pin.installedBytes <= ceiling,
+      pin.bytes > 0, pin.bytes <= packageLimit, pin.tilesBytes > 127, pin.tilesBytes <= packageLimit,
+      pin.installedBytes == pin.bytes + pin.tilesBytes, pin.installedBytes <= packageLimit,
       pin.generatedAt.flatMap(OpenOutdoorStateUpdateTrust.date) != nil else {
       throw failure("The laptop returned an invalid private state catalog.")
     }
@@ -350,8 +351,8 @@ internal final class OpenOutdoorStatePackages {
     let current = active.reduce(baselineReserve + other.active) { $0 + $1.current.installedBytes }
     let replaced = active.first(where: { $0.current.state == pin.state })
     let incomingCombined = current - (replaced?.current.installedBytes ?? 0) + pin.installedBytes
-    guard incomingCombined <= ceiling else {
-      throw failure("Installed reference catalogs exceed 3 GiB. Remove a state package first.")
+    guard incomingCombined <= combinedCatalogLimitGiB * 1024 * 1024 * 1024 else {
+      throw failure("Installing this package would exceed the \(combinedCatalogLimitGiB) GiB reference catalog limit. Remove a state package first.")
     }
     let rollback = active.reduce(other.rollback) { $0 + ($1.previous?.installedBytes ?? 0) }
     let required = current + rollback + incomingCombined + max(baselineReserve, incomingCombined / 4) + reserve + (download ? pin.bytes : 0)
@@ -360,8 +361,8 @@ internal final class OpenOutdoorStatePackages {
   }
   func install(_ source: URL, authorizedPin: Pin? = nil) throws -> String {
     let size = try source.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
-    guard size.isRegularFile == true, let bytes = size.fileSize, bytes > 0, Int64(bytes) <= ceiling else {
-      throw failure("Select a valid state SQLite package within the 3 GiB reference budget.")
+    guard size.isRegularFile == true, let bytes = size.fileSize, bytes > 0, Int64(bytes) <= packageLimit else {
+      throw failure("Select a valid state SQLite package no larger than 3 GiB.")
     }
     let checksum = try hash(source)
     guard let pin = authorizedPin ?? allowed.first(where: { $0.sha256 == checksum && $0.bytes == Int64(bytes) }),
