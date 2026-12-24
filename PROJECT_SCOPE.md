@@ -261,13 +261,13 @@ The rights-aware pack builder hard-fails if a requested bundle includes a source
 
 ### 9.2 Storage budgets
 
-Initial reference ceilings carried forward from the supplied scope are:
+The project applies these storage budgets.
 
 - compressed IPA target at most 1.5 GiB, with a 2 GiB hard stop until the Windows signing/install path proves otherwise;
-- combined installed public and private read-only reference data at most 3 GiB, including at most 1.5 GiB basemap, 1 GiB catalog/search/elevation content, and 512 MiB eligible media; and
+- combined installed public and private read-only reference data at most 10 GiB; and
 - enough free space for the new bundle, bounded migration workspace, rollback copy, and at least 2 GiB remaining after activation.
 
-Public and private component reports remain separate while the 3 GiB installed ceiling applies to their combined active total. Preflight uses the exact formula and provisional budgets in [NON_FUNCTIONAL_BUDGETS.md](docs/reference/NON_FUNCTIONAL_BUDGETS.md), which requires at least 9 GiB free for maximum 3 GiB current plus 3 GiB incoming catalogs, workspace/decompression, and reserve. Private user data is never silently evicted. Raising a limit requires measured install, refresh, activation, rollback, and first-launch tests on the reference device.
+The initial reference release content budgets are 1.5 GiB of basemap, 1 GiB of catalog, search, and elevation content, and 512 MiB of eligible media. The 10 GiB installed ceiling applies to the combined active total. The base preflight formula requires 24.5 GiB free for a full 10 GiB current and 10 GiB incoming profile, with additional space for any separately retained rollback packages and transfers. Raising a limit requires measured install, refresh, activation, rollback, and first-launch tests on the reference device. See [Non-functional budgets](docs/reference/NON_FUNCTIONAL_BUDGETS.md).
 
 The build fails when a component or total exceeds its ceiling and reports size by region, source, entity/media class, zoom, distribution class, and artifact. Reducing zoom detail, eligible media, or secondary regions is preferred to removing safety-critical rules, restrictions, attribution, or private user records.
 
@@ -850,7 +850,7 @@ The open-source scope is accepted when all of the following are true:
 20. Current and one previous compatible major app/catalog/backup schema pass; unsafe application downgrade and unsupported restore fail before mutation.
 21. Every geospatial boundary passes the canonical CRS/axis/time/unit/ID/null/geometry/provenance contract.
 22. Diagnostics remain local, bounded, redacted, previewed, explicit, and unable to enter public artifacts with prohibited fields.
-23. The exact non-functional budgets and case-level tests pass on their declared environments, including the combined 3 GiB catalog ceiling and 9 GiB maximum-profile preflight.
+23. The exact non-functional budgets and case-level tests pass on their declared environments, including the combined 10 GiB catalog ceiling and 24.5 GiB base preflight for the maximum profile.
 24. Product MVP is claimed only after the M4 offline trails/camping/GPS matrix and its accessibility/privacy/rights/energy gates pass.
 25. Public contributions and evidence contain no unnecessary personal identifying details; contribution authorization uses the account-bound attestation and privacy-protected commit identity.
 26. Hosted CI demonstrates path filtering, cancellation, timeouts, minimal matrices, local-first execution, and candidate-only expensive jobs, with usage reviewed at each milestone.

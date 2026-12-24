@@ -38,7 +38,6 @@ test('native state activation is build-pinned, bounded and separate from private
     'sqlite3_bind_text',
     'sqlite3_blob_read',
     'PRAGMA quick_check',
-    '3 * 1024 * 1024 * 1024',
     'completeUntilFirstUserAuthentication',
     'quarantined',
     'previous',
@@ -50,6 +49,19 @@ test('native state activation is build-pinned, bounded and separate from private
       native.indexOf('try save(active) // Atomic publication'),
   );
   assert.ok(!native.includes('userDatabaseURL') && !native.includes('commitPrivateSnapshot'));
+});
+
+test('native state preflight shares the release budget across both catalog channels', () => {
+  const { phase0 } = JSON.parse(text('config/release.json'));
+  const { combinedInstalledMaximumBytes } = phase0.catalog;
+  const limitGiB = Number(native.match(/combinedCatalogLimitGiB: Int64 = (\d+)/)?.[1]);
+  assert.equal(combinedInstalledMaximumBytes, 10 * 1024 ** 3);
+  assert.equal(limitGiB * 1024 ** 3, combinedInstalledMaximumBytes);
+  assert.ok(native.includes('active.reduce(baselineReserve + other.active)'));
+  assert.ok(native.includes('incomingCombined <= combinedCatalogLimitGiB * 1024 * 1024 * 1024'));
+  assert.ok(native.includes('packageLimit: Int64 = 3 * 1024 * 1024 * 1024'));
+  assert.ok(native.includes('pin.installedBytes <= packageLimit'));
+  assert.ok(native.includes('Int64(bytes) <= packageLimit'));
 });
 
 test('manual imports retain their existing guardrails', () => {
