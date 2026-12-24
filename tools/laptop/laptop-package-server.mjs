@@ -399,8 +399,11 @@ export async function startLaptopServer(
       : buildPinned
         ? 'Build-pinned mode: the app installs packages that match its compiled checksums.'
         : `Signing fingerprint: ${signer.identity.keyId}`;
+    const appPath = privatePackages
+      ? 'Settings → Maps → Private data → Download private catalogs'
+      : 'Settings → Maps → Add a map → From laptop';
     onMessage(
-      `\nJoin the laptop hotspot on your phone: ${hotspot.networkName}\nOpen the pairing page on this laptop for the hotspot password, then scan the app pairing QR.\nOpen Outdoor → Settings → Maps → Add a map → From laptop\nPairing page: ${pairingUrl}\nLaptop address: ${address}\n${privatePackages ? '' : `Pairing code: ${token}\n`}${mode}\n${availableStates.length} verified ${privatePackages ? 'private' : 'public'} states available.`,
+      `\nJoin the laptop hotspot on your phone: ${hotspot.networkName}\nOpen the pairing page on this laptop for the hotspot password, then scan the app pairing QR.\nOpen Outdoor → ${appPath}\nPairing page: ${pairingUrl}\nLaptop address: ${address}\n${privatePackages ? '' : `Pairing code: ${token}\n`}${mode}\n${availableStates.length} verified ${privatePackages ? 'private' : 'public'} states available.`,
     );
     if (missingStates.length)
       onMessage(

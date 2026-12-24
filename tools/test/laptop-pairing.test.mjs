@@ -65,6 +65,20 @@ test('signed-update QR carries only public fingerprint metadata alongside the se
   assert.doesNotMatch(page, /PRIVATE KEY/);
 });
 
+test('private pairing shows the private catalog scanner', async () => {
+  const privateAddress = 'https://192.168.137.1:8765';
+  const anchor = Buffer.alloc(380, 42).toString('base64');
+  assert.deepEqual(JSON.parse(pairingPayload(privateAddress, code, undefined, anchor)), {
+    type: 'open-outdoor-laptop',
+    version: 3,
+    address: privateAddress,
+    pairingCode: code,
+    anchorCertificate: anchor,
+  });
+  const page = await pairingPage(privateAddress, code, undefined, undefined, anchor);
+  assert.match(page, /Maps → Private data → Download private catalogs, then Scan QR code/);
+});
+
 test('Bonjour publishes only the chosen IPv4 interface and never advertises a credential or device name', () => {
   let options,
     config,

@@ -2,6 +2,25 @@ import Foundation
 import Darwin
 
 internal enum OpenOutdoorLaptopEndpoint {
+  static func acceptsPairingQR(_ raw: String) -> Bool {
+    guard raw.utf8.count <= 1024,
+      let value = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any],
+      value["type"] as? String == "open-outdoor-laptop",
+      let version = value["version"] as? Int, (1...3).contains(version),
+      let address = value["address"] as? String, (try? url(address, privateCatalogs: version == 3)) != nil,
+      let code = value["pairingCode"] as? String, code.utf8.count == 32,
+      code.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil else { return false }
+    if version == 2 {
+      guard let fingerprint = value["signerFingerprint"] as? String, fingerprint.utf8.count == 64,
+        fingerprint.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil else { return false }
+    }
+    if version == 3 {
+      guard let anchor = value["anchorCertificate"] as? String, (128...768).contains(anchor.utf8.count),
+        anchor.utf8.count.isMultiple(of: 4), Data(base64Encoded: anchor) != nil else { return false }
+    }
+    return true
+  }
+
   static func url(_ input: String, linkLocalInterface: String? = nil, privateCatalogs: Bool = false) throws -> URL {
     let protocolName = privateCatalogs ? "https" : "http"
     let pattern = "^\(protocolName)://(\\[[^\\]]+\\]|[0-9]+(?:\\.[0-9]+){3}):([0-9]{4,5})/?$"
